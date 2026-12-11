@@ -56,7 +56,6 @@
     "mobx-state-tree": "^5.1.5",
     "moment": "^2.29.4",
     "moment-precise-range-plugin": "^1.2.4",
-    "npm": "^8.11.0",
     "numeral": "^1.5.3",
     "path": "^0.12.7",
     "pdf-lib": "^1.17.1",
