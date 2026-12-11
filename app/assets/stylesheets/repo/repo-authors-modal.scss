@@ -1,0 +1,368 @@
+// Authors & Reviewers modal (RepoReviewAuthorsModal), shared by the review and the embargo page.
+// Muted text stays at or above the WCAG AA contrast of 4.5:1 on white and on the canvas.
+$repo-authors-canvas: #f4f7f9;
+$repo-authors-line: #e1e7ec;
+$repo-authors-muted: #56656f;
+$repo-authors-soft: #f6f8fa;
+$repo-authors-success: #2d6419;
+
+// A boxed panel inside a section: the new-affiliation form, the embargo bundle options.
+%repo-authors-panel {
+  border: 1px solid $repo-authors-line;
+  border-radius: 0.375rem;
+  background: $repo-authors-soft;
+}
+
+%repo-authors-field-label {
+  margin-bottom: 0.25rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+%repo-authors-hint {
+  color: $repo-authors-muted;
+  font-size: 0.85rem;
+}
+
+.repo-authors-modal {
+  .modal-header {
+    align-items: flex-start;
+  }
+
+  .modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 1rem;
+    background: $repo-authors-canvas;
+  }
+}
+
+.repo-authors-modal__heading {
+  min-width: 0;
+}
+
+.repo-authors-modal__subtitle {
+  margin-top: 0.15rem;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+// Sections: contributor, authors, reviewers
+
+.repo-authors-section {
+  background: $chemstrap-white;
+  border: 1px solid $repo-authors-line;
+  border-radius: 0.5rem;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+
+.repo-authors-section__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.625rem 1rem;
+  border-bottom: 1px solid $repo-authors-line;
+}
+
+.repo-authors-section__title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 500;
+
+  i {
+    color: $chemstrap-blue-dark;
+  }
+}
+
+.repo-authors-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: #e7edf1;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.repo-authors-empty {
+  margin: 0;
+  padding: 1.25rem 1rem;
+  color: $repo-authors-muted;
+  text-align: center;
+}
+
+// "From my collaborators" picker at the top of a section
+
+.repo-authors-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.75rem 1rem;
+  background: $repo-authors-soft;
+  border-bottom: 1px solid $repo-authors-line;
+}
+
+.repo-authors-picker__label {
+  margin: 0;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.repo-authors-picker__select {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.repo-authors-picker__hint {
+  @extend %repo-authors-hint;
+  flex-basis: 100%;
+}
+
+// One person: contributor, author or reviewer
+
+.repo-authors-person {
+  display: flex;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+
+  & + & {
+    border-top: 1px solid $repo-authors-line;
+  }
+}
+
+.repo-authors-avatar {
+  display: flex;
+  flex: 0 0 2.25rem;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  background: mix($chemstrap-blue, $chemstrap-white, 14%);
+  color: $chemstrap-blue-dark;
+  font-size: 0.8rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.repo-authors-person__body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.repo-authors-person__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+}
+
+.repo-authors-person__name {
+  font-weight: 500;
+}
+
+.repo-authors-person__remove {
+  margin-left: auto;
+}
+
+.repo-authors-tag {
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  background: mix($chemstrap-green, $chemstrap-white, 18%);
+  color: $repo-authors-success;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.repo-authors-orcid {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.1rem 0.55rem 0.1rem 0.3rem;
+  border: 1px solid $repo-authors-line;
+  border-radius: 999px;
+  color: $chemstrap-carbon;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+
+  img {
+    width: 1rem;
+    height: 1rem;
+  }
+
+  &:hover,
+  &:focus-visible {
+    border-color: #a6ce39; // ORCID green
+    background: #f7fbec;
+    color: $chemstrap-carbon;
+  }
+}
+
+// Affiliations of a person
+
+.repo-authors-affs {
+  margin-top: 0.375rem;
+}
+
+.repo-authors-affs__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.repo-authors-affs__none {
+  margin: 0;
+  color: $repo-authors-muted;
+  font-size: 0.9rem;
+}
+
+.repo-authors-aff {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.25rem 0.25rem 0.625rem;
+  border-radius: 0.375rem;
+  background: $repo-authors-soft;
+  font-size: 0.9rem;
+}
+
+.repo-authors-aff__icon {
+  color: $repo-authors-muted;
+}
+
+.repo-authors-aff__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.repo-authors-modal .btn.repo-authors-icon-btn {
+  padding: 0.15rem 0.35rem;
+  color: $repo-authors-muted;
+  text-decoration: none;
+
+  &:hover,
+  &:focus-visible {
+    background: mix($chemstrap-red, $chemstrap-white, 12%);
+    color: shade-color($chemstrap-red, 35%);
+  }
+}
+
+.repo-authors-affs__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1.25rem;
+  margin-top: 0.25rem;
+}
+
+// Kept in the DOM while empty, so screen readers announce the message when it appears.
+.repo-authors-affs__note {
+  font-size: 0.85rem;
+
+  &:empty {
+    display: none;
+  }
+
+  &--success {
+    color: $repo-authors-success;
+  }
+
+  &--warning {
+    color: #8a4b00;
+  }
+
+  &--danger {
+    color: #b02a37;
+  }
+}
+
+// The modal is rendered into <body>, outside .repo-home-app, so the link colour of
+// a11y-contrast.scss is set here.
+.repo-authors-modal .btn.repo-authors-add-link {
+  padding: 0.15rem 0;
+  color: $repo-a11y-link;
+  font-size: 0.875rem;
+  text-decoration: none;
+
+  &:hover,
+  &:focus-visible {
+    text-decoration: underline;
+  }
+}
+
+.repo-authors-aff-form {
+  @extend %repo-authors-panel;
+  margin-top: 0.5rem;
+  padding: 0.75rem;
+
+  .form-label {
+    @extend %repo-authors-field-label;
+  }
+}
+
+.repo-authors-aff-form__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 0.75rem;
+}
+
+.repo-authors-aff-form__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+// Footer: confirmations on the left, actions on the right
+
+.repo-authors-footer {
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 0.75rem 1.5rem;
+
+  .form-check {
+    margin-bottom: 0;
+  }
+}
+
+.repo-authors-footer__options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.repo-authors-footer__actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.repo-authors-bundle {
+  @extend %repo-authors-panel;
+  padding: 0.5rem 0.75rem;
+
+  legend {
+    @extend %repo-authors-field-label;
+  }
+}
+
+.repo-authors-bundle__note {
+  @extend %repo-authors-hint;
+  margin-left: 1.5rem;
+}

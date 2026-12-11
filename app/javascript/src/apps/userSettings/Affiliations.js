@@ -1,13 +1,23 @@
 import React, { useState, useEffect } from 'react';
+import PropTypes from 'prop-types';
 import { CreatableSelect } from 'src/components/common/Select';
-import { Button, Table } from 'react-bootstrap';
+import { Alert, Button, Table } from 'react-bootstrap';
 import DatePicker from 'react-datepicker';
 import moment from 'moment';
 import uuid from 'uuid';
 
 import UserSettingsFetcher from 'src/fetchers/UserSettingsFetcher';
 
-function Affiliations() {
+// Where the rows are loaded from and saved to. The default is the logged-in user's own
+// affiliations; the repository admin view passes one bound to another user.
+const ownAffiliationsFetcher = {
+  getAll: () => UserSettingsFetcher.getAllAffiliations(),
+  create: (params) => UserSettingsFetcher.createAffiliation(params),
+  update: (params) => UserSettingsFetcher.updateAffiliation(params),
+  remove: (id) => UserSettingsFetcher.deleteAffiliation(id),
+};
+
+function Affiliations({ fetcher, title }) {
   const [affiliations, setAffiliations] = useState([]);
   const [countryOptions, setCountryOptions] = useState([]);
   const [orgOptions, setOrgOptions] = useState([]);
@@ -17,20 +27,23 @@ function Affiliations() {
   const [groupOptionsByKey, setGroupOptionsByKey] = useState({});
   const [inputError, setInputError] = useState({});
   const [errorMsg, setErrorMsg] = useState('');
+  const [requestError, setRequestError] = useState('');
 
   const currentEntries = affiliations.filter((entry) => entry.current);
 
   const getAllAffiliations = () => {
-    UserSettingsFetcher.getAllAffiliations()
+    fetcher
+      .getAll()
       .then((data) => {
         setAffiliations((data || []).map((item) => (
           {
             ...item,
             disabled: true,
-            current: item.from !== null && item.to === null,
+            current: item.to === null,
           }
         )));
-      });
+      })
+      .catch((error) => setRequestError(error.message));
     setErrorMsg('');
     setInputError({});
   };
@@ -78,27 +91,39 @@ function Affiliations() {
 
   const handleCreateOrUpdateAffiliation = (index) => {
     const params = affiliations[index];
-    const callFunction = params.id ? UserSettingsFetcher.updateAffiliation : UserSettingsFetcher.createAffiliation;
+    const callFunction = params.id ? fetcher.update : fetcher.create;
 
     callFunction(params)
-      .then(() => getAllAffiliations())
+      .then(() => {
+        setRequestError('');
+        getAllAffiliations();
+      })
       .catch((error) => {
-        console.error(error);
+        setRequestError(error.message);
+        // Keep what was typed, open for correction, instead of reloading the saved rows over it.
+        setAffiliations((prev) =>
+          prev.map((row, i) =>
+            i === index ? { ...row, disabled: false } : row,
+          ),
+        );
       });
   };
 
   const handleDeleteAffiliation = (index) => {
     const { id } = affiliations[index];
     if (id) {
-      UserSettingsFetcher.deleteAffiliation(id)
+      fetcher
+        .remove(id)
         .then((result) => {
           if (result && result.error) {
             console.error(result.error);
             return false;
           }
+          setRequestError('');
           getAllAffiliations();
           return true;
-        });
+        })
+        .catch((error) => setRequestError(error.message));
     } else {
       setAffiliations((prev) => prev.filter((_, i) => i !== index));
     }
@@ -123,10 +148,7 @@ function Affiliations() {
     }
 
     const newInputErrors = { ...inputError };
-    if (field === 'from' && (updatedAffiliations[index].from === null || updatedAffiliations[index].from === '')) {
-      newInputErrors[index] = { ...newInputErrors[index], from: true };
-      setErrorMsg('Required');
-    } else if (field === 'to' && updatedAffiliations[index].from > value) {
+    if (field === 'to' && updatedAffiliations[index].from > value) {
       newInputErrors[index] = { ...newInputErrors[index], to: true };
       setErrorMsg('Invalid date');
     } else if (newInputErrors[index]) {
@@ -142,12 +164,6 @@ function Affiliations() {
   const handleSaveButtonClick = (index) => {
     const updatedAffiliations = [...affiliations];
     const newInputErrors = { ...inputError };
-    if (!updatedAffiliations[index].from) {
-      newInputErrors[index] = { ...newInputErrors[index], from: true };
-      setInputError(newInputErrors);
-      setErrorMsg('Required');
-      return;
-    }
 
     if (!newInputErrors[index] || !Object.keys(newInputErrors[index]).length) {
       updatedAffiliations[index].disabled = true;
@@ -158,7 +174,12 @@ function Affiliations() {
 
   return (
     <div>
-      <h3>My affiliations </h3>
+      <h3>{title}</h3>
+      {requestError && (
+        <Alert variant="danger" dismissible onClose={() => setRequestError('')}>
+          {requestError}
+        </Alert>
+      )}
       <div className="current-container">
         <h4 className="align-title"> Current affiliations</h4>
         <div className="entry-container d-flex flex-wrap gap-2">
@@ -188,11 +209,13 @@ function Affiliations() {
                 {' '}
                 {entry.group}
               </p>
-              <p>
-                <strong>From:</strong>
-                {' '}
-                {entry.from}
-              </p>
+              {entry.from && (
+                <p>
+                  <strong>From:</strong>
+                  {' '}
+                  {entry.from}
+                </p>
+              )}
             </div>
           ))}
         </div>
@@ -301,10 +324,9 @@ function Affiliations() {
               </td>
               <td>
                 <DatePicker
-                  placeholderText={inputError[index] ? inputError[index].from ? errorMsg : '' : 'Required'}
+                  placeholderText=""
                   isClearable
                   clearButtonTitle="Clear"
-                  className={inputError[index] && inputError[index].from ? 'error-control' : ''}
                   showPopperArrow={false}
                   disabled={item.disabled}
                   showMonthYearPicker
@@ -369,5 +391,20 @@ function Affiliations() {
     </div>
   );
 }
+
+Affiliations.propTypes = {
+  fetcher: PropTypes.shape({
+    getAll: PropTypes.func.isRequired,
+    create: PropTypes.func.isRequired,
+    update: PropTypes.func.isRequired,
+    remove: PropTypes.func.isRequired,
+  }),
+  title: PropTypes.string,
+};
+
+Affiliations.defaultProps = {
+  fetcher: ownAffiliationsFetcher,
+  title: 'My affiliations',
+};
 
 export default Affiliations;

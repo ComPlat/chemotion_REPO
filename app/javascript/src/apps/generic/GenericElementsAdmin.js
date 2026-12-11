@@ -11,7 +11,10 @@ import GenericKlassFetcher from 'src/fetchers/GenericKlassFetcher';
 import UsersFetcher from 'src/fetchers/UsersFetcher';
 import LoadingActions from 'src/stores/alt/actions/LoadingActions';
 import { GenericMenu, Unauthorized } from 'src/apps/generic/GenericUtils';
-import { notification, submit } from 'src/apps/generic/Utils';
+import { notification, submit, mergeDoiStates } from 'src/apps/generic/Utils';
+// import CollaboratorFetcher from 'src/repo/fetchers/CollaboratorFetcher';
+import LabimotionDoiFetcher from 'src/fetchers/LabimotionDoiFetcher';
+import DoiRegCell from 'src/repo/generic/DoiRenderer';
 
 const FN_ID = 'GenericElements';
 
@@ -42,15 +45,20 @@ export default class GenericElementsAdmin extends React.Component {
 
   componentDidMount() {
     LoadingActions.start();
-    Promise.all([GenericElsFetcher.fetchElementKlasses(), UsersFetcher.fetchCurrentUser()])
-      .then(([elementsResult, userResult]) => {
+    Promise.all([
+      GenericElsFetcher.fetchElementKlasses(),
+      UsersFetcher.fetchCurrentUser(),
+      // Tolerate a DOI-less host: the grid still renders, just without state.
+      LabimotionDoiFetcher.fetchStates('element').catch(() => ({})),
+    ])
+      .then(([elementsResult, userResult, doiStates]) => {
         if (elementsResult?.error || userResult?.error) {
           throw new Error(elementsResult?.error || userResult?.error);
         }
         this.setState((prevState) => {
           const newState = {};
           newState.elements = (elementsResult?.klass?.length > 0)
-            ? elementsResult.klass.filter((k) => k.is_generic)
+            ? mergeDoiStates(elementsResult.klass.filter((k) => k.is_generic), doiStates)
             : [];
           if (userResult?.user) {
             newState.currentUser = userResult.user;
@@ -306,15 +314,19 @@ export default class GenericElementsAdmin extends React.Component {
 
   fetchElements() {
     LoadingActions.start();
-    GenericElsFetcher.fetchElementKlasses()
-      .then((result) => {
+    Promise.all([
+      GenericElsFetcher.fetchElementKlasses(),
+      // Tolerate a DOI-less host: the grid still renders, just without state.
+      LabimotionDoiFetcher.fetchStates('element').catch(() => ({})),
+    ])
+      .then(([result, states]) => {
         if (
           typeof result !== 'undefined' &&
           typeof result.klass !== 'undefined' &&
           result?.klass?.length > 0
         ) {
           this.setState(
-            { elements: result.klass.filter((k) => k.is_generic) },
+            { elements: mergeDoiStates(result.klass.filter((k) => k.is_generic), states) },
             () => LoadingActions.stop()
           );
         }
@@ -369,6 +381,7 @@ export default class GenericElementsAdmin extends React.Component {
         genericType={Constants.GENERIC_TYPES.ELEMENT}
         gridData={els || []}
         refSource={{ currentUser }}
+        regComp={{ doi: DoiRegCell }}
       />
     );
   }

@@ -3,11 +3,25 @@ import { Alert, Button, Tab } from 'react-bootstrap';
 import uuid from 'uuid';
 import LoadingActions from 'src/stores/alt/actions/LoadingActions';
 import ElementActions from 'src/stores/alt/actions/ElementActions';
+import NotificationActions from 'src/stores/alt/actions/NotificationActions';
+import ReactionsFetcher from 'src/fetchers/ReactionsFetcher';
 import UIActions from 'src/stores/alt/actions/UIActions';
 import RepositoryActions from 'src/repo/actions/RepositoryActions';
 import FundingReferences from 'src/repo/chemrepo/funding/FundingReferences';
 import { permitOn } from 'src/components/common/uis';
-import { validateMolecule } from 'src/repo/chemrepo/PublishCommon';
+import {
+  isProductOfReactionVersion, isPublishedWithReaction, reactionReviewValidates, validateMolecule
+} from 'src/repo/chemrepo/PublishCommon';
+
+const notifyResubmit = (message, level) => NotificationActions.add({
+  title: 'Resubmit the reaction',
+  message,
+  level,
+  dismissible: 'button',
+  autoDismiss: 10,
+  position: 'tr',
+  uid: 'resubmit_product_reaction',
+});
 
 /**
  * Helper class for Chemotion Repository related functions in SampleDetails
@@ -93,6 +107,15 @@ class SampleDetailsRepoHelper {
    * @param {boolean} show - Whether to show modal
    */
   static showPublishSampleModal(context, show) {
+    const { sample } = context.state;
+    if (show && isProductOfReactionVersion(sample)) {
+      // submitted with its reaction: point the user there instead of opening the panel
+      sample.validates = [{
+        name: `sample [${sample.name}]`, value: false, message: `${sample.name} is associated with a Reaction.`
+      }];
+      context.setState({ sample });
+      return;
+    }
     context.setState({ showPublishSampleModal: show });
     context.forceUpdate();
   }
@@ -167,7 +190,11 @@ class SampleDetailsRepoHelper {
   static handleValidation(context, element) {
     let validates = [];
     const sample = element;
-    if (sample.tag && sample.tag.taggable_data && sample.tag.taggable_data.reaction_id) {
+    if (isProductOfReactionVersion(sample)) {
+      SampleDetailsRepoHelper.resubmitReaction(sample.tag.taggable_data.reaction_id);
+      return;
+    }
+    if (isPublishedWithReaction(sample)) {
       validates.push({
         name: `sample [${sample.name}]`,
         value: false,
@@ -197,6 +224,30 @@ class SampleDetailsRepoHelper {
       LoadingActions.start();
       RepositoryActions.reviewPublish(element);
     }
+  }
+
+  /**
+   * Resubmit the reaction a product version belongs to, after the reaction's own checks.
+   * Resubmitting the product alone would only go through its reaction anyway.
+   * @param {number} reactionId - The reaction the product belongs to
+   */
+  static resubmitReaction(reactionId) {
+    LoadingActions.start();
+    ReactionsFetcher.fetchById(reactionId).then((reaction) => {
+      const validates = reaction ? reactionReviewValidates(reaction) : [{ message: 'Reaction not found.' }];
+      if (validates.length === 0) {
+        RepositoryActions.reviewPublish(reaction);
+        return;
+      }
+      LoadingActions.stop();
+      // Open the reaction, which is where the problem is fixed; it is already loaded.
+      if (reaction) ElementActions.showFetchedElement(reaction);
+      const problems = validates.map((v) => v.message).join(' ');
+      notifyResubmit(`This product is resubmitted with its reaction. ${problems}`, 'error');
+    }).catch((error) => {
+      LoadingActions.stop();
+      notifyResubmit(`The reaction could not be resubmitted: ${(error && error.message) || error}`, 'error');
+    });
   }
 }
 

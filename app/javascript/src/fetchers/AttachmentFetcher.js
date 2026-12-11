@@ -34,17 +34,15 @@ export default class AttachmentFetcher {
     })
       .then((response) => {
         if (!response.ok) {
-          throw new Error(`HTTP error ${response.status}`);
+          throw new Error(`HTTP error ${response.status} for ${url}`);
         }
         return response.blob();
       })
       .then((blob) => ({
         type: blob.type,
         data: URL.createObjectURL(blob),
-      }))
-      .catch((error) => {
-        console.error('Failed to fetch image attachment:', error);
-      });
+        blob,
+      }));
   }
 
   static fetchThumbnail(params) {

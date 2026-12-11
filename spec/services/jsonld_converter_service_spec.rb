@@ -3,10 +3,6 @@
 require 'rails_helper'
 
 RSpec.describe JsonldConverterService do
-  before(:all) do
-    skip 'Publication factory not available; spec pending factory definition' unless FactoryBot.factories.registered?(:publication)
-  end
-
   let(:sample_publication) do
     create(:publication, element_type: 'Sample', state: 'completed')
   end
@@ -29,7 +25,33 @@ RSpec.describe JsonldConverterService do
     allow(sample_publication).to receive(:json_ld_sample_root).and_return(sample_jsonld)
   end
 
+  # Mirrors the real builders (metadata_jsonld.rb / base_json_ld_service.rb):
+  # String keys at the top level, but the @context value hash (from
+  # json_ld_context) carries Symbol keys such as :@vocab. JSON::LD::API.toRdf
+  # crashes on those Symbol context terms. Regression guard for
+  # NoMethodError: undefined method `include?' for :@vocab:Symbol.
+  let(:symbol_keyed_jsonld) do
+    {
+      '@context' => { '@vocab': 'https://schema.org/', dct: 'http://purl.org/dc/terms/' },
+      '@type' => 'Study',
+      '@id' => 'https://doi.org/10.14272/sample123',
+      'name' => 'Test Sample Study',
+      'about' => [{ '@type' => 'ChemicalSubstance', 'name' => 'Test Compound' }]
+    }
+  end
+
   describe '.convert_publication' do
+    it 'converts symbol-keyed JSON-LD from the real builders without raising' do
+      allow(sample_publication).to receive(:json_ld_sample_root).and_return(symbol_keyed_jsonld)
+
+      %i[turtle ntriples].each do |format|
+        result = described_class.convert_publication(sample_publication, format: format)
+
+        expect(result).to be_a(String)
+        expect(result).not_to be_empty
+      end
+    end
+
     it 'converts a valid sample publication' do
       result = described_class.convert_publication(sample_publication)
 
@@ -52,11 +74,14 @@ RSpec.describe JsonldConverterService do
     end
 
     it 'raises error for unsupported publication type' do
-      unsupported_publication = create(:publication, element_type: 'UnsupportedType', state: 'completed')
+      # The factory can only attach an element for a known type, so persist a Sample and
+      # change the type afterwards.
+      unsupported_publication = create(:publication, element_type: 'Sample', state: 'completed')
+      unsupported_publication.element_type = 'UnsupportedType'
 
       expect {
         described_class.convert_publication(unsupported_publication)
-      }.to raise_error(ArgumentError, /Unsupported publication type/)
+      }.to raise_error(ArgumentError, /Unsupported element type/)
     end
 
     it 'raises error for non-completed publication' do
@@ -155,11 +180,14 @@ RSpec.describe JsonldConverterService do
       allow(Dir).to receive(:exist?).and_return(false)
       allow(FileUtils).to receive(:mkdir_p).and_return(true)
 
-      expect(Rails.logger).to receive(:error).with(/Failed to create directory/)
+      allow(Rails.logger).to receive(:error)
 
       expect {
         described_class.convert_and_save_publication(sample_publication, '/invalid/path/test.ttl')
       }.to raise_error(IOError, /Failed to create directory/)
+
+      # The rescue wrapper repeats this message, so anchor it to the line that raised.
+      expect(Rails.logger).to have_received(:error).with(/\AFailed to create directory/)
     end
 
     it 'raises IOError when directory is not writable' do
@@ -167,11 +195,13 @@ RSpec.describe JsonldConverterService do
       allow(File).to receive(:writable?).and_return(false)
 
       begin
-        expect(Rails.logger).to receive(:error).with(/Directory not writable/)
+        allow(Rails.logger).to receive(:error)
 
         expect {
           described_class.convert_and_save_publication(sample_publication, File.join(temp_dir, 'test.ttl'))
         }.to raise_error(IOError, /Directory not writable/)
+
+        expect(Rails.logger).to have_received(:error).with(/\ADirectory not writable/)
       ensure
         FileUtils.rm_rf(temp_dir)
       end
@@ -196,7 +226,9 @@ RSpec.describe JsonldConverterService do
       file_paths = described_class.convert_all_publications(temp_dir, element_types: ['Sample'])
 
       expect(file_paths).to be_an(Array)
-      expect(file_paths.length).to eq(2) # Only completed Sample publications
+      # publication1, publication2 and the outer sample_publication; the draft and the
+      # Reaction are filtered out.
+      expect(file_paths.length).to eq(3)
 
       file_paths.each do |path|
         expect(File.exist?(path)).to be true
@@ -230,13 +262,19 @@ RSpec.describe JsonldConverterService do
     end
 
     it 'handles errors gracefully and continues processing' do
-      allow(publication1).to receive(:json_ld_sample_root).and_raise(StandardError, 'Test error')
+      # convert_all_publications re-loads its records, so a stub on publication1 itself
+      # never applies -- fail it through the lookup the service actually calls.
+      allow(described_class).to receive(:get_jsonld_data).and_wrap_original do |original, publication|
+        raise StandardError, 'Test error' if publication.id == publication1.id
 
-      expect(Rails.logger).to receive(:error).with(/Failed to convert sample publication #{publication1.id}/)
+        original.call(publication)
+      end
+      allow(Rails.logger).to receive(:error)
 
       file_paths = described_class.convert_all_publications(temp_dir, element_types: ['Sample'])
 
-      expect(file_paths.length).to eq(1) # Only publication2 succeeds
+      expect(Rails.logger).to have_received(:error).with(/Failed to convert sample publication #{publication1.id}/)
+      expect(file_paths.length).to eq(2) # publication2 and sample_publication
     end
   end
 
@@ -249,18 +287,18 @@ RSpec.describe JsonldConverterService do
       expect(stats).to have_key(:subject_count)
     end
 
-    it 'raises error for non-Sample publication' do
-      reaction_publication = create(:publication, element_type: 'Reaction')
+    it 'returns an error hash for a publication that fails validation' do
+      draft_publication = create(:publication, element_type: 'Sample', state: 'draft')
 
-      expect {
-        described_class.get_conversion_stats(reaction_publication)
-      }.to raise_error(ArgumentError, /element_type 'Sample'/)
+      stats = described_class.get_conversion_stats(draft_publication)
+
+      expect(stats[:error]).to match(/must be completed/)
     end
 
     it 'returns error hash when conversion fails' do
       allow(sample_publication).to receive(:json_ld_sample_root).and_raise(StandardError, 'Test error')
 
-      expect(Rails.logger).to receive(:error).with(/Error getting stats/)
+      expect(Rails.logger).to receive(:error).with(/Error getting statistics/)
 
       stats = described_class.get_conversion_stats(sample_publication)
       expect(stats).to have_key(:error)

@@ -50,11 +50,11 @@ const UserSerial = (molecule, molSerials = []) => {
 const OrderPreviewObjs = (oriPreviewObjs, selectedObjs, newPreviewObjs) => {
   const previewObjs = [...oriPreviewObjs, ...newPreviewObjs];
   return (
+    // An element the server did not return has no preview; dropping it keeps
+    // an undefined entry from crashing the store handlers that read obj.type.
     selectedObjs.map(o => (
-      previewObjs.map(
-        p => ((p.id === o.id && p.type === o.type) ? p : null)
-      ).filter(r => r !== null)[0]
-    )).filter(r => r !== null)
+      previewObjs.find(p => p.id === o.id && p.type === o.type)
+    )).filter(Boolean)
   );
 };
 
@@ -100,7 +100,21 @@ const CapitalizeFirstLetter = (str) => {
   return str
 };
 
+// The requested elements the server returned no preview for, so the user
+// learns why Preview and Label show fewer elements than the report holds.
+const MissingPreviews = (targets, loaded, selectedObjs = []) => {
+  const groups = [['sample', loaded.samples], ['reaction', loaded.reactions]];
+  return groups.flatMap(([type, objs]) => (
+    targets[type].checkedIds
+      .filter((id) => !objs.some((o) => o.id === id))
+      .map((id) => {
+        const obj = selectedObjs.find((o) => o.id === id && o.type === type);
+        return { key: `${type}:${id}`, label: obj?.short_label || `${type} ${id}` };
+      })
+  ));
+};
+
 export {
   UpdateSelectedObjs, GetTypeIds, UserSerial, OrderPreviewObjs, LoadPreviewIds,
-  CapitalizeFirstLetter,
+  CapitalizeFirstLetter, MissingPreviews,
 };

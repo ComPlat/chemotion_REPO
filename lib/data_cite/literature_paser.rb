@@ -27,7 +27,7 @@ module DataCite
     def self.get_metadata(_bib, doi, id)
       return {} if doi.blank?
 
-      connection = Faraday.new(url: 'https://dx.doi.org') do |f|
+      connection = Faraday.new(url: 'https://dx.doi.org', request: { open_timeout: 5, timeout: 10 }) do |f|
         f.response :follow_redirects
         f.headers = { 'Accept' => 'application/x-bibtex' }
       end
@@ -36,12 +36,14 @@ module DataCite
         bx = BibTeX.parse(resp.body)
         (bx.length.positive? && bx[0]) || {}
       else
-        Rails.logger.error ["literature id: #{id}, doi: #{doi}", resp.body.to_s].join($INPUT_RECORD_SEPARATOR)
+        # An unregistered DOI answers with a full HTML error page; log the status only.
+        Rails.logger.error "DataCite metadata not resolvable, id: #{id}, doi: #{doi}, status: #{resp.status}"
         {}
       end
     rescue StandardError => e
       Rails.logger.error ["DataCite metadata error id: #{id}, doi: #{doi}", e.message,
                           *e.backtrace].join($INPUT_RECORD_SEPARATOR)
+      {}
     end
 
     def self.excel_string(lit, bib)

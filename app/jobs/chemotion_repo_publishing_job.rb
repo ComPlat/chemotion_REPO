@@ -131,6 +131,8 @@ class ChemotionRepoPublishingJob < ActiveJob::Base
     @publications.each do |pub|
       pub.transition_from_completing_to_completed!
     end
+    # After the loop, so each record sees its relatives published too.
+    @publications.each(&:store_json_ld!)
     send_repo_tracker_job if ExternalServicesConfig.repo_tracker_enabled?
     transition_success?(
       Publication::STATE_COMPLETING,

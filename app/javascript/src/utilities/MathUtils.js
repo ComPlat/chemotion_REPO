@@ -27,10 +27,17 @@ const smallerThanOne = (num, tailLen, precision) => {
 };
 
 const validDigit = (input, precision) => {
-  const num = input || 0.0;
+  // Number.isFinite rather than a truthiness test: NaN already fell through to
+  // 0, but Infinity did not, and Infinity.toFixed(10) is "Infinity" - no decimal
+  // point, so the split below produced a single element and reading .replace off
+  // the missing second one threw. A sample whose molecular weight is 0 divides
+  // its way to Infinity, so this is reachable from ordinary data.
+  const num = Number.isFinite(input) ? input : 0.0;
   const numStr = num.toFixed(10).toString().split('.');
   const headLen = numStr[0].replace(/^[0]+/g, '').length;
-  const tailLen = numStr[1].replace(/[1-9]+\d*/g, '').length;
+  // Being finite is not enough to get a fractional part: from 1e21 up toFixed
+  // switches to exponential notation, which has no decimal point either.
+  const tailLen = (numStr[1] || '').replace(/[1-9]+\d*/g, '').length;
   if (num >= 1.0) {
     return largerThanOne(num, headLen, tailLen, precision);
   }
@@ -38,7 +45,10 @@ const validDigit = (input, precision) => {
 };
 
 const correctPrefix = (input, precision) => {
-  if (input === 0.0) { return false; }
+  // An amount that is not a finite number says nothing about the material, so
+  // hand back false and let the caller drop the term rather than print a
+  // confident "0.000 g" for it.
+  if (!Number.isFinite(input) || input === 0.0) { return false; }
   if (input >= 1.0) { return `${validDigit(input, precision)} `; }
   if (input >= 0.001) { return `${validDigit(input * 1000, precision)} m`; }
   return `${validDigit(input * 1000000, precision)} \u03BC`;

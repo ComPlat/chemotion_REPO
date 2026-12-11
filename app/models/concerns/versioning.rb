@@ -4,6 +4,8 @@ module Versioning
     return nil if self.container_type != 'analysis'
 
     return nil unless (p = Publication.find_by(element_type: 'Container', element_id: self.id))
+    return nil if p.scheme_only
+
     p.concept&.doi&.full_doi
   end
 

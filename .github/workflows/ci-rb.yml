@@ -57,7 +57,7 @@ jobs:
         shell: bash
 
     container:
-      image: complat/chemotion_eln_runner:latest
+      image: complat/chemotion_eln_runner:v3.x
       ## options: --user root
 
 
@@ -159,6 +159,9 @@ jobs:
           else
             yarn install --immutable
           fi
+
+      - name: check VERSION against its dependency sources
+        run: bundle exec rake version:check
 
       - name: prepare postgres
         run: |

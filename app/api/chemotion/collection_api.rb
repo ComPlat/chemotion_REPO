@@ -79,7 +79,23 @@ module Chemotion
       get :locked do
         roots = current_user.collections.includes(:shared_users).locked.unshared.roots.order(label: :asc)
 
-        present roots, with: Entities::CollectionEntity, root: :collections
+        present roots, with: Entities::CollectionEntity, root: :collections, shallow: true
+      end
+
+      desc "Return the direct children of a collection"
+      params do
+        requires :id, type: Integer, desc: "Collection id"
+      end
+      get ':id/children', requirements: { id: /[0-9]+/ } do
+        collection = Collection.find_by(id: params[:id])
+        error!('401 Unauthorized', 401) unless collection&.user_id == current_user.id
+
+        children = collection.children.ordered
+                             .includes(:shared_users, :user, sync_collections_users: %i[user sharer collection]).to_a
+        counts = Collection.where(ancestry: children.map(&:child_ancestry)).reorder(nil).group(:ancestry).count
+
+        present children, with: Entities::CollectionEntity, root: :collections, shallow: true,
+                          children_counts: children.to_h { |c| [c.id, counts[c.child_ancestry].to_i] }
       end
 
       get_child = Proc.new do |children, collects|

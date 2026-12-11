@@ -237,6 +237,14 @@
       max-width: 100%;
     }
 
+    // A facet whose options draw their own content (the coloured user-label
+    // badge) keeps the chip frame but drops the blue pill so the badge's own
+    // colour reads correctly.
+    .repo-search-facet-chip-custom {
+      background: none;
+      padding-left: 2px;
+    }
+
     .repo-search-facet-chip-remove {
       background: none;
       border: none;
@@ -257,7 +265,10 @@
       line-height: 1.4;
       margin-bottom: 2px;
 
-      .badge {
+      // Count pills only — scoped to .bg-secondary so a user-label badge,
+      // which carries its colour as an inline style, is not overridden (an
+      // author !important declaration outranks a normal inline style).
+      .badge.bg-secondary {
         background-color: rgba(36, 149, 207, 0.12) !important;
         color: $chemstrap-blue-dark !important;
         font-weight: 500;
@@ -284,8 +295,12 @@
       color: $chemstrap-blue;
     }
   }
+}
 
-  // Result rows.
+// Result rows. The embargo bundle list (RepoEmbargoEntry) renders the same
+// row markup outside .repo-publication-search, so it gets these rules too.
+.repo-publication-search,
+.repo-embargo-results {
   .repo-search-result-row {
     padding: 14px 8px;
     border-bottom: 1px solid #eef1f3;
@@ -293,6 +308,31 @@
 
     &.cursor-pointer:hover { background: rgba(36, 149, 207, 0.05); }
     &:focus { outline: 2px solid rgba(36, 149, 207, 0.4); outline-offset: -2px; }
+
+    // The row is opened from the keyboard through its open button, which only
+    // shows while focused; the whole row is outlined meanwhile.
+    &:has(.repo-search-result-open:focus) {
+      outline: 2px solid rgba(36, 149, 207, 0.4);
+      outline-offset: -2px;
+    }
+
+    .repo-search-result-open:focus {
+      display: inline-block;
+      margin-bottom: 6px;
+      padding: 2px 8px;
+      font-size: 12px;
+      color: #fff;
+      background: #1b719d;
+      border: 0;
+      border-radius: 3px;
+    }
+
+    // Highlight the row matching the element currently shown in the detail
+    // pane, mirroring .list_focus_on in repo-home.scss.
+    &.is-selected {
+      background-color: #f0f8ff;
+      border-left: 3px solid #337ab7;
+    }
 
     // When the detail pane is open the list is narrow, so put the image alone
     // on top and stack ALL metadata (badges row through DOI) below it. No
@@ -374,6 +414,23 @@
       font-size: 12px;
     }
 
+    // Molecule Archive logo: white artwork on the archive's dark blue, the
+    // same height as the element badge it follows.
+    .repo-result-archive-badge {
+      display: inline-flex;
+      align-items: center;
+      align-self: center;
+      height: 22px;
+      padding: 2px 5px;
+      border-radius: 0.375rem;
+      background-color: rgb(12, 61, 118);
+
+      img {
+        height: 18px;
+        width: auto;
+      }
+    }
+
     // Fixed-size thumb so every row's metadata column starts at the
     // same X regardless of how wide/tall the structure SVG renders.
     .repo-search-result-thumb {
@@ -405,11 +462,26 @@
     }
 
     // Full-width list (no detail open): enlarge the structure thumbnail so the
-    // molecule/scheme reads more clearly. The narrow (is-detail-open) list keeps
+    // molecule/scheme reads more clearly, and cap the metadata column width so
+    // author/DOI lines stay short and scannable instead of sprawling across the
+    // whole row. The row itself still spans full width (divider + hover reach the
+    // right edge); only the text is capped. The narrow (is-detail-open) list keeps
     // its own full-width thumb sizing.
-    &:not(.is-detail-open) .repo-search-result-thumb {
-      width: 340px;
-      height: 170px;
+    &:not(.is-detail-open) {
+      // Centre the metadata beside the taller structure so short rows stay
+      // balanced against the enlarged thumbnail.
+      .repo-search-result-row-top {
+        align-items: center;
+      }
+
+      .repo-search-result-thumb {
+        width: 420px;
+        height: 200px;
+      }
+
+      .repo-search-result-meta-col {
+        max-width: 760px;
+      }
     }
 
     .badge { font-weight: 500; }
@@ -431,20 +503,40 @@
       opacity: 0.8;
     }
   }
+}
 
-  // Pagination footer.
-  .repo-search-footer {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 12px;
-    padding: 10px 0;
-    border-top: 1px solid #eef1f3;
+// Pagination footer. Top level (not nested under .repo-publication-search)
+// because RepoPaginationFooter is shared: the publication search, review and
+// embargo lists all render this strip and should read the same.
+.repo-search-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid #eef1f3;
+  font-size: 13px;
+  color: $chemstrap-graphite;
+
+  .btn-sm { font-size: 13px; }
+  .form-select-sm { font-size: 13px; }
+
+  // Jump-to-page box, sized for four digits. The number spinners are hidden:
+  // they would take most of a box this narrow, and the arrow buttons on either
+  // side already step a page at a time.
+  .repo-page-input {
+    width: 40px;
+    padding-left: 4px;
+    padding-right: 4px;
     font-size: 13px;
-    color: $chemstrap-graphite;
+    text-align: center;
+    appearance: textfield;
 
-    .btn-sm { font-size: 13px; }
-    .form-select-sm { font-size: 13px; }
+    &::-webkit-outer-spin-button,
+    &::-webkit-inner-spin-button {
+      appearance: none;
+      margin: 0;
+    }
   }
 }

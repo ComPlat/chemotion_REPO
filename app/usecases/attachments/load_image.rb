@@ -5,6 +5,12 @@ module Usecases
     class LoadImage
       @@types_convert = ['.tif', '.tiff'] # rubocop:disable Style/ClassVars
 
+      CONVERSION_MERGE_SQL = <<~SQL.squish
+        attachment_data = jsonb_set(
+          attachment_data, '{derivatives}', coalesce(attachment_data->'derivatives', '{}'::jsonb) || ?::jsonb
+        )
+      SQL
+
       def self.execute!(attachment, annotated) # rubocop:disable  Metrics/PerceivedComplexity
         # to allow reading of PDF files
         raise "no image / PDF attachment: #{attachment.id}" unless attachment.type_image? || attachment.type_pdf?
@@ -42,12 +48,20 @@ module Usecases
         File.open(attachment.attachment(:conversion).url)
       end
 
+      # The converter writes the PNG into the store next to the original, so record that file as is
+      # instead of uploading a copy, with the storage key: without it Shrine cannot load the row at all.
+      # Only the conversion key is written, in SQL rather than through the attacher, which would drop keys
+      # of its own such as the annotation's `annotated_file_location`, and rather than from this request's
+      # copy of the column, which would undo an annotation stored meanwhile. The reload keeps the attacher
+      # in step for the `.url`.
       def self.update_attachment_data_column(attachment, result)
-        attachment.attachment_data['derivatives']['conversion'] = {}
-        root_path = attachment.attachment.storage.directory.to_s
-        attachment.attachment_data['derivatives']['conversion']['id'] =
-          File.path(result[:conversion]).split(root_path).last
-        attachment.update_column('attachment_data', attachment.attachment_data) # rubocop:disable Rails/SkipsModelValidations
+        file = attachment.attachment_attacher.file
+        id = Pathname.new(File.path(result[:conversion])).relative_path_from(file.storage.directory).to_s
+        conversion = { conversion: { id: id, storage: file.storage_key.to_s } }.to_json
+        Attachment.unscoped.where(id: attachment.id).update_all( # rubocop:disable Rails/SkipsModelValidations
+          [CONVERSION_MERGE_SQL, conversion],
+        )
+        attachment.reload
       end
 
       def self.load_annotated_image(attachment, _attachment_file)

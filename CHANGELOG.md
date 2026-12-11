@@ -1,5 +1,35 @@
 # Chemotion_Repository Changelog
 
+## [3.1.0]
+> 2026-12-11
+
+* Features and Enhancements:
+  * Showed the components of mixture samples on the publication, review and embargo pages.
+  * Added bulk submission of samples and reactions with shared authors, licence and embargo.
+  * Allowed scheme-only reactions to be submitted with analyses.
+  * Embargo bundles: licence chosen at creation, authors, affiliations and references applied to all submissions at once, review actions on the embargo page, and release scheduled at night.
+  * Redesigned the `Authors & Reviewers` modal.
+  * Let reviewers regenerate low-resolution dataset thumbnails.
+  * Improved the FAIR score: JSON-LD on the landing page, JSON-LD and `DataCite` XML on request, and richer `DataCite` metadata.
+  * Added `ChemDCAT-AP` metadata with JSON-LD, RDF Turtle and RO-Crate exports.
+  * Added `DOI`s for the templates of the LabIMotion `Template Hub`, and `Find a Template` to browse the published templates.
+  * Added an accessibility statement and improved keyboard, screen-reader and colour-contrast access.
+  * Loaded the locked collection tree level by level and paginated the collection page.
+
+* Bug Fixes:
+  * Fixed mixture components, amounts and yields, and the molar mass of decoupled samples in the reaction table.
+  * Fixed scheme-only reactions in embargo bundles, and the references of accepted submissions on the review page.
+  * Fixed repeated, skipped and slow pages in the public molecule and reaction lists.
+  * Fixed the spectra viewer and dataset downloads for guests, and same-named files overwriting each other in the zip export.
+  * Fixed the `DOCX` report, the collection export, and copied reactions taking the original's purification solvents.
+  * Answered 401 or 404 instead of 500 for guests, unknown ids and missing elements.
+
+* Chores:
+  * Updated `react-molviewer` to 1.5.3.
+  * Updated Node.js to 22.23.4.
+  * Included the Chemotion LabIMotion version 2.2.1.
+
+
 ## [3.0.0]
 > 2026-07-13
 
@@ -123,7 +153,6 @@
   * Refactored the `My Collaborations` UI.
   * Provided export metadata to integrated with Chemotion Wiki.
   * Added **redox** entries to the Chemotion Wiki sheet.
-  * Implemented Matomo toggle in/out.
 
 * Bug Fixes:
   * Fixed issue where automated line breaks were not applied in the Comment to Reviewer function. [#144](https://github.com/ComPlat/chemotion_REPO/issues/144)

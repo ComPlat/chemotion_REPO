@@ -1,5 +1,7 @@
 module Repo
   class ReviewProcess
+    OUT_OF_REVIEW_STATES = [Publication::STATE_DECLINED, Publication::STATE_RETRACTED, 'withdrawn', 'deleted'].freeze
+
     def initialize(args, user_id, action = nil)
       @user_id = user_id             ## required
       @type = args[:type]            ## required
@@ -101,7 +103,8 @@ module Repo
       element = element_class.represent(@root_publication.element)
       review_info = Repo::FetchHandler.repo_review_info(@root_publication, @user_id)
       his = @root_publication.review&.slice('history') unless User.reviewer_ids.include?(@user_id) || @root_publication.review.dig('reviewers')&.include?(@user_id)
-      { "#{@type}": element, review: his || @root_publication.review, review_info: review_info }
+      review = Repo::Curation.strip(his || @root_publication.review, @user_id)
+      { "#{@type}": element, review: review, review_info: review_info }
     rescue StandardError => e
       log_exception(e, { step: @step, method: __method__ })
       raise e
@@ -111,7 +114,7 @@ module Repo
     def process_comment
       save_comment(@comments)
       his = @root_publication.review&.slice('history') unless User.reviewer_ids.include?(@user_id)
-      { review: his || @root_publication.review }
+      { review: Repo::Curation.strip(his || @root_publication.review, @user_id) }
     rescue StandardError => e
       log_exception(e, { step: @step, method: __method__ })
       raise e
@@ -136,6 +139,8 @@ module Repo
     def process_submit
       element_submit(@root_publication)
       pub_update_state(Publication::STATE_PENDING)
+      # the revised reaction is checked again, as a new record on the server
+      Repo::Curation.start_run(@root_publication, 'resubmission') if @type == 'reaction'
       process_review_info
     rescue StandardError => e
       log_exception(e, { step: @step, method: __method__ })
@@ -154,7 +159,10 @@ module Repo
       element_submit(@root_publication)
       public_literature
       pub_update_state(Publication::STATE_ACCEPTED)
-      process_review_info
+      # without an embargo, staging publishes inline, on another instance; the review page of a published
+      # element is gone
+      @root_publication.reload
+      process_review_info.merge(published: @root_publication.state == Publication::STATE_COMPLETED)
     rescue StandardError => e
       log_exception(e, { step: @step, method: __method__ })
       raise e
@@ -306,9 +314,6 @@ module Repo
     def accept_new_sample(root, sample)
       doi = sample&.doi
 
-      previous_version = sample.tag.taggable_data && sample.tag.taggable_data['previous_version']['id']
-      previous_publication = Publication.find_by(element_type: 'Sample', element_id: previous_version)
-
       # create or update concept
       if ENV['REPO_VERSIONING'] == 'true'
         previous_version = sample.tag.taggable_data && sample.tag.taggable_data['previous_version'] && sample.tag.taggable_data['previous_version']['id']
@@ -340,11 +345,22 @@ module Repo
       end
 
       sample.analyses.each do |sa|
-        accept_new_analysis(pub_s, sa)
+        # An analysis of the product may already be published directly under the reaction.
+        # Move that publication under the product rather than publishing the analysis twice.
+        existing = live_publication_of(sa, root)
+        existing.update!(parent: pub_s) if existing && existing.root_id == root.id
+        accept_new_analysis(pub_s, sa, existing.nil?)
       end
     rescue StandardError => e
       log_exception(e, { step: @step, method: __method__ })
       raise e
+    end
+
+    # The publication of an analysis that is in review or published, the one under this root
+    # first. A declined or retracted one does not stand in for publishing the analysis again.
+    def live_publication_of(analysis, root)
+      live = Publication.where(element: analysis).where.not(state: OUT_OF_REVIEW_STATES).order(:id).to_a
+      live.find { |pub| pub.root_id == root.id } || live.first
     end
 
     def accept_new_analysis(root, analysis, nil_analysis = true)

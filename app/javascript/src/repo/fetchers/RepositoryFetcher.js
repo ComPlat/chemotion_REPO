@@ -1,5 +1,4 @@
 import 'whatwg-fetch';
-import { isUndefined } from 'lodash';
 import Sample from 'src/models/Sample';
 import Reaction from 'src/models/Reaction';
 import NotificationActions from 'src/stores/alt/actions/NotificationActions';
@@ -63,7 +62,9 @@ export default class RepositoryFetcher {
   }
 
   static publishSample(params, option = null) {
-    const { sample, coauthors, reviewers, refs, embargo, license, addMe, addGroupLead } = params;
+    const {
+      sample, coauthors, reviewers, refs, embargo, license, addMe, addGroupLead,
+    } = params;
     const analysesIds = AnalysisIdstoPublish(sample);
     return fetch(`/api/v1/repository/publishSample/${option ? 'dois' : ''}`, {
       credentials: 'same-origin',
@@ -109,6 +110,58 @@ export default class RepositoryFetcher {
       });
   }
 
+  // The ids of the samples and reactions checked in the element list,
+  // "select all" included.
+  static fetchBulkSelection(uiState) {
+    const toArray = (ids) => (ids?.toArray ? ids.toArray() : ids);
+    const toSelection = (s) => s && {
+      checkedAll: s.checkedAll,
+      checkedIds: toArray(s.checkedIds),
+      uncheckedIds: toArray(s.uncheckedIds),
+    };
+    return fetch('/api/v1/repository/publishBulk/selection', {
+      credentials: 'same-origin',
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ui_state: {
+          collection_id: uiState.currentCollection.id,
+          is_sync_to_me: !!uiState.isSync,
+          sample: toSelection(uiState.sample),
+          reaction: toSelection(uiState.reaction),
+        },
+      }),
+    }).then((response) => response.json());
+  }
+
+  // Resolves to the submitted elements, or null when the request was refused.
+  static publishBulk(params) {
+    return fetch('/api/v1/repository/publishBulk', {
+      credentials: 'same-origin',
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    })
+      .then((response) => response.json())
+      .then((json) => {
+        if (!json.error) return json.elements;
+        NotificationActions.add({
+          title: 'Failed to Submit',
+          message: `Error: ${json.error}`,
+          level: 'error',
+          dismissible: 'button',
+          autoDismiss: 6,
+          position: 'tr',
+          uid: 'publish_bulk_error',
+        });
+        return null;
+      })
+      .catch((errorMessage) => {
+        console.log(errorMessage);
+        return null;
+      });
+  }
+
   static publishReactionScheme(params) {
     const {
       reaction,
@@ -120,6 +173,10 @@ export default class RepositoryFetcher {
       addGroupLead,
       schemeDesc,
     } = params;
+    const analysesIds = reaction.samples.reduce(
+      (acc, s) => acc.concat(AnalysisIdstoPublish(s)),
+      AnalysisIdstoPublish(reaction)
+    );
     return fetch('/api/v1/repository/publishReactionScheme', {
       credentials: 'same-origin',
       method: 'POST',
@@ -132,6 +189,7 @@ export default class RepositoryFetcher {
         temperature: reaction.temperature,
         duration: reaction.durationDisplay,
         products: reaction.products,
+        analysesIds,
         schemeDesc,
         coauthors,
         reviewers,
@@ -288,6 +346,9 @@ export default class RepositoryFetcher {
             page: parseInt(response.headers.get('X-Page'), 10),
             pages: parseInt(response.headers.get('X-Total-Pages'), 10),
             perPage: parseInt(response.headers.get('X-Per-Page'), 10),
+            // Row count across all pages, for the list header. Set by
+            // grape-kaminari alongside the other X-* headers.
+            totalElements: parseInt(response.headers.get('X-Total'), 10) || 0,
             selectType: type,
             selectState: state,
             searchType,
@@ -297,7 +358,17 @@ export default class RepositoryFetcher {
       })
       .catch(errorMessage => {
         console.error(errorMessage);
-        return { elements: [], page: 1, pages: 1, perPage, selectType: type, selectState: state, searchType, searchValue };
+        return {
+          elements: [],
+          page: 1,
+          pages: 1,
+          perPage,
+          totalElements: 0,
+          selectType: type,
+          selectState: state,
+          searchType,
+          searchValue,
+        };
       });
   }
 
@@ -335,6 +406,49 @@ export default class RepositoryFetcher {
       console.error(errorMessage);
       return {};
     });
+  }
+
+  static fetchCuration(id) {
+    return fetch(`/api/v1/repository/curation.json?id=${id}`, { credentials: 'same-origin' })
+      .then((response) => response.json());
+  }
+
+  static rerunCuration(id) {
+    return fetch('/api/v1/repository/curation/rerun', {
+      credentials: 'same-origin',
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    }).then((response) => response.json());
+  }
+
+  // type: Reaction, Sample or Container (an analysis). An answer that is not JSON, such as the
+  // error page of a proxy that gave up waiting, rejects with an error that carries the HTTP status;
+  // no answer at all, such as a dropped connection, with status 0.
+  static regenerateThumbnails(type, id) {
+    return fetch('/api/v1/repository/thumbnails/regenerate', {
+      credentials: 'same-origin',
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ type, id }),
+    })
+      .catch((failure) => {
+        const error = new Error(failure.message);
+        error.status = 0;
+        throw error;
+      })
+      .then((response) =>
+        response.json().catch(() => {
+          const error = new Error(
+            `${response.status} ${response.statusText}`.trim(),
+          );
+          error.status = response.status;
+          throw error;
+        }),
+      );
   }
 
   static repoReviewPublish(id, type, comment, action, checklist = {}, reviewComments) {
@@ -454,6 +568,7 @@ export default class RepositoryFetcher {
     });
   }
 
+  // Resolves to the server's JSON, or to { error } when the request failed.
   static saveRepoAuthors(params = {}) {
     return fetch('/api/v1/repository/save_repo_authors', {
       credentials: 'same-origin',
@@ -464,8 +579,10 @@ export default class RepositoryFetcher {
       },
       body: JSON.stringify(params)
     }).then(response => response.json())
-      .then(json => json)
-      .catch((errorMessage) => { console.log(errorMessage); });
+      .catch((errorMessage) => {
+        console.log(errorMessage);
+        return { error: 'The authors could not be saved. Please try again.' };
+      });
   }
 
   static zipPreviewMetadata(id, type) {
@@ -525,131 +642,6 @@ export default class RepositoryFetcher {
     });
   }
 
-  static createNewSampleVersion(params) {
-    return fetch(`/api/v1/repository/createNewSampleVersion/`, {
-      credentials: 'same-origin',
-      method: 'POST',
-      headers: {
-        'Accept': 'application/json',
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(params)
-    }).then((response) => {
-      return response.json()
-    }).then((json) => {
-      if (json.error) {
-        const notification = {
-          title: 'Create new sample version fail',
-          message: `Error: ${json.error}`,
-          level: 'error',
-          dismissible: 'button',
-          autoDismiss: 6,
-          position: 'tr',
-          uid: 'create_new_sample_version_error'};
-        NotificationActions.add(notification);
-        return null;
-      }
-      return new Sample(json.sample);
-    }).catch((errorMessage) => {
-      console.log(errorMessage);
-    });
-  }
-
-  static createNewReactionVersion(params) {
-    return fetch(`/api/v1/repository/createNewReactionVersion/`, {
-      credentials: 'same-origin',
-      method: 'POST',
-      headers: {
-        'Accept': 'application/json',
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(params)
-    }).then((response) => {
-      return response.json()
-    }).then((json) => {
-      if (json.error) {
-        const notification = {
-          title: 'Create new reaction version fail',
-          message: `Error: ${json.error}`,
-          level: 'error',
-          dismissible: 'button',
-          autoDismiss: 6,
-          position: 'tr',
-          uid: 'create_new_reaction_version_error'};
-        NotificationActions.add(notification);
-        return null;
-      }
-      return new Reaction(json.reaction);
-    }).catch((errorMessage) => {
-      console.log(errorMessage);
-    });
-  }
-
-  static createNewReactionSchemeVersion(params) {
-    return fetch(`/api/v1/repository/createNewReactionSchemeVersion/`, {
-      credentials: 'same-origin',
-      method: 'POST',
-      headers: {
-        'Accept': 'application/json',
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(params)
-    }).then((response) => {
-      return response.json()
-    }).then((json) => {
-      if (json.error) {
-        const notification = {
-          title: 'Create new reaction scheme version fail',
-          message: `Error: ${json.error}`,
-          level: 'error',
-          dismissible: 'button',
-          autoDismiss: 6,
-          position: 'tr',
-          uid: 'create_new_reaction_scheme_version_error'};
-        NotificationActions.add(notification);
-        return null;
-      }
-      return new Reaction(json.reaction);
-    }).catch((errorMessage) => {
-      console.log(errorMessage);
-    });
-  }
-
-  static createNewAnalysisVersion(params) {
-    return fetch(`/api/v1/repository/createAnalysisVersion/`, {
-      credentials: 'same-origin',
-      method: 'POST',
-      headers: {
-        'Accept': 'application/json',
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(params)
-    }).then((response) => {
-      return response.json()
-    }).then((json) => {
-      if (json.error) {
-        const notification = {
-          title: 'Create new analysis version fail',
-          message: `Error: ${json.error}`,
-          level: 'error',
-          dismissible: 'button',
-          autoDismiss: 6,
-          position: 'tr',
-          uid: 'create_new_analysis_version_error'};
-        NotificationActions.add(notification);
-        return null;
-      }
-
-      if (!isUndefined(json.sample)) {
-        return new Sample(json.sample);
-      } else if (!isUndefined(json.reaction)) {
-        return new Reaction(json.reaction);
-      }
-    }).catch((errorMessage) => {
-      console.log(errorMessage);
-    });
-  }
-
   static createNewVersionJobMock(params) {
     return fetch(`/api/v1/repository/create_new_version/`, {
       credentials: 'same-origin',
@@ -660,11 +652,11 @@ export default class RepositoryFetcher {
       },
       body: JSON.stringify(params)
     })
-      .then(json => {
-        if (json.error) {
+      .then(response => response.json().catch(() => ({})).then((json) => {
+        if (!response.ok || json.error) {
           const notification = {
             title: 'Create new version job fail',
-            message: `Error: ${json.error}`,
+            message: `Error: ${json.error || response.statusText}`,
             level: 'error',
             dismissible: 'button',
             autoDismiss: 6,
@@ -674,8 +666,8 @@ export default class RepositoryFetcher {
           NotificationActions.add(notification);
           return null;
         }
-        return json.json(); // TODO: Return the New Versions collection object
-      })
+        return json;
+      }))
       .catch(errorMessage => {
         console.log(errorMessage);
       });

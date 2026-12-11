@@ -6,6 +6,7 @@ import ImageModal from 'src/components/common/ImageModal';
 import RepoSpectraBtn from 'src/repo/chemrepo/common/RepoSpectra';
 import RepoNmriumBtn from 'src/repo/chemrepo/common/RepoNmrium';
 import spc from 'src/repo/chemrepo/spc-utils';
+import { containerHasFiles } from 'src/utilities/imageHelper';
 
 function getClassName(nmrium, spectra) {
   const sClass = spectra ? 'btn1' : 'btn0';
@@ -43,6 +44,7 @@ function RepoPreviewImage(props) {
       </div>
       <ImageModal
         attachment={attachment}
+        hasFiles={containerHasFiles(analysis)}
         popObject={{ title }}
         placement="left"
       />

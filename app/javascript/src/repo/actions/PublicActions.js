@@ -416,20 +416,55 @@ class PublicActions {
     return params;
   }
 
-  loadSpectraForNMRDisplayer(spcInfos, element = null) {
-    const idxs = spcInfos && spcInfos.map(si => si.idx);
-    if (idxs.length === 0) {
-      return null;
-    }
+  loadSpectraForNMRDisplayer(spcInfos = [], element = null) {
+    if (spcInfos.length === 0) return null;
 
-    return dispatch => {
-      PublicFetcher.fetchFiles(idxs)
-        .then(fetchedFiles => {
-          dispatch({ fetchedFiles, spcInfos, element });
-        })
-        .catch(errorMessage => {
-          console.log(errorMessage); // eslint-disable-line
-        });
+    const nmriumInfos = spcInfos.filter(si => si.label?.toLowerCase().endsWith('.nmrium'));
+    const jcampExtensions = ['.jdx', '.dx', '.jcamp'];
+    const zipExtensions = ['.zip'];
+    const jdxInfos = spcInfos.filter(si =>
+      jcampExtensions.some(ext => si.label?.toLowerCase().endsWith(ext)));
+    const zipInfos = spcInfos.filter(si =>
+      zipExtensions.some(ext => si.label?.toLowerCase().endsWith(ext)));
+
+    return async dispatch => {
+      try {
+        const nmriumIds = nmriumInfos.map(si => si.idx);
+        const nmriumFilesResponse = nmriumIds.length > 0
+          ? await PublicFetcher.fetchFiles(nmriumIds)
+          : [];
+
+        const jdxIds = jdxInfos.map(si => si.idx);
+        const jdxUrls = await Promise.all(jdxIds.map(id => PublicFetcher.getHandlerUrl(id, 3)));
+
+        const zipIds = zipInfos.map(si => si.idx);
+        const zipUrls = await Promise.all(zipIds.map(id => PublicFetcher.getHandlerUrl(id, 3)));
+
+        const fetchedSpectra = [
+          ...nmriumInfos.map((info, i) => ({
+            id: info.idx,
+            label: info.label,
+            kind: 'nmrium',
+            file: nmriumFilesResponse.files[i]?.file,
+          })),
+          ...jdxInfos.map((info, i) => ({
+            id: info.idx,
+            label: info.label,
+            kind: 'jcamp',
+            url: jdxUrls[i],
+          })),
+          ...zipInfos.map((info, i) => ({
+            id: info.idx,
+            label: info.label,
+            kind: 'zip',
+            url: zipUrls[i],
+          })),
+        ].filter(entry => entry.file || entry.url);
+
+        dispatch({ fetchedSpectra, spcInfos, element });
+      } catch (error) {
+        console.error('loadSpectraForNMRDisplayer failed:', error); // eslint-disable-line
+      }
     };
   }
 

@@ -58,11 +58,21 @@ module Chemotion
         end
       end
 
-      get_child = proc do |children, collections|
+      # `collections` are sync_collections_users rows, but `fake_ancestry` mixes two id
+      # spaces: a top-level row holds the id of the *collection* it hangs under, a nested
+      # one the id of its parent row. The collections and sync_collections_users sequences
+      # have converged, so a row whose id happens to equal its own root collection's id
+      # becomes its own parent and the walk never terminates. Placing every row at most
+      # once cuts those loops; a well-formed tree is unaffected, since a row has a single
+      # ancestry and the correct (top-level) parent is always reached first.
+      get_child = proc do |children, collections, placed = Set.new|
         children.each do |obj|
-          child = collections.select { |dt| dt['ancestry'] == obj['id'].to_s }
-          get_child.call(child, collections) if child.count.positive?
-          obj[:children] = child if child.count.positive?
+          child = collections.select { |dt| dt['ancestry'] == obj['id'].to_s && placed.exclude?(dt['id']) }
+          next if child.empty?
+
+          child.each { |dt| placed << dt['id'] }
+          get_child.call(child, collections, placed)
+          obj[:children] = child
         end
       end
 

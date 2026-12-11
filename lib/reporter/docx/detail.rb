@@ -50,7 +50,9 @@ module Reporter
         items.reduce(init) do |sum, i|
           ops = parse_ops(i)
           ops = rm_head_tail_space(ops)
-          return sum if ops.blank?
+          # `next`, not `return`: a `return` here would exit merge_items_symbols
+          # entirely and silently drop every remaining item.
+          next sum if ops.blank?
 
           sum + ops_tail_with_symbol(ops, symbol)
         end

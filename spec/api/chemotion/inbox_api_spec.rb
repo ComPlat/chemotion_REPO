@@ -23,9 +23,12 @@ describe Chemotion::InboxAPI do
       end
 
       before do
-        CollectionsSample.create!(sample: sample_short, collection: collection)
-        CollectionsSample.create!(sample: sample_exact_a, collection: collection)
-        CollectionsSample.create!(sample: sample_exact_b, collection: collection)
+        # The factory already links each sample to `collection` via `collections:`,
+        # so just force the lazy `let`s to materialise -- re-creating the join here
+        # trips the unique (sample_id, collection_id) index.
+        sample_short
+        sample_exact_a
+        sample_exact_b
       end
 
       describe 'get samples by sample name' do

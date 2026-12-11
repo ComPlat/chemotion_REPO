@@ -122,10 +122,17 @@ export default class NMRiumDisplayer extends React.Component {
   }
 
   loadWrapperHost() {
-    UIFetcher.fetchNMRDisplayerHost().then(({ nmrium_url }) => {
-      if (!nmrium_url) return;
-      const origin = new URL(nmrium_url).origin;
-      this.setState({ nmriumWrapperHost: nmrium_url, nmriumOrigin: origin });
+    UIFetcher.fetchNMRDisplayerHost().then(({ nmrium_url: nmriumUrl } = {}) => {
+      if (!nmriumUrl) return;
+      let origin;
+      try {
+        origin = new URL(nmriumUrl).origin;
+      } catch (e) {
+        // A relative or malformed configured URL would otherwise reject here.
+        console.warn(`Ignoring invalid NMRium wrapper URL: ${nmriumUrl}`);
+        return;
+      }
+      this.setState({ nmriumWrapperHost: nmriumUrl, nmriumOrigin: origin });
     });
   }
 
@@ -197,23 +204,36 @@ export default class NMRiumDisplayer extends React.Component {
       return;
     }
 
-    // Fallback: only .jdx/.zip file available
+    // Fallback: only .jdx file available. Load via the URL parse path (same pipeline as
+    // drag-drop) so the wrapper fetches + parses the jcamp and builds `info`. The older
+    // `type:'nmrium'` + `source.jcampURL` payload is not re-parsed by newer wrapper cores,
+    // leaving the spectrum without `info` (crashes nmrium-core on `t.info.dimension`).
     if (jdx?.url) {
-      // get file extension from jdx.label
       const fileExtension = jdx.label?.split('.').pop()?.toLowerCase() || 'jdx';
-      const jdxUrlWithFile = `${jdx.url}/file.${fileExtension}`;
-      const payload = {
-        type: 'nmrium',
-        data: {
-          spectra: [{
-            id: crypto.randomUUID(),
-            source: { jcampURL: jdxUrlWithFile },
-            display: { name: jdx.label || 'spectrum' },
-          }],
-          molecules: molfile ? [{ molfile }] : [],
-        },
-      };
-      this.iframeRef.current?.contentWindow.postMessage({ type: 'nmr-wrapper:load', data: payload }, '*');
+      // `spectrum.<ext>` serves the XYDATA block alone. Chemspectra jcamps are
+      // `##DATA TYPE=LINK` bundles, and the wrapper's parser hands nmrium-core the
+      // data-less LINK wrapper as its first entry (crashes in xIsEquallySpaced).
+      const jdxUrlWithFile = `${jdx.url}/spectrum.${fileExtension}`;
+
+      this.iframeRef.current?.contentWindow.postMessage(
+        { type: 'nmr-wrapper:load', data: { type: 'url', data: [jdxUrlWithFile] } },
+        '*'
+      );
+
+      const nmriumState = await this.waitForNMRiumDataWithSpectra(30000);
+      if (!nmriumState) {
+        LoadingActions.stop.defer();
+        return;
+      }
+
+      const cleaned = cleaningNMRiumData(nmriumState);
+      if (jdx?.label) this.patchSpectraName(cleaned, jdx.label);
+      if (molfile) { cleaned.molecules = [{ molfile }]; }
+
+      this.iframeRef.current?.contentWindow.postMessage(
+        { type: 'nmr-wrapper:load', data: { type: 'nmrium', data: cleaned } },
+        '*'
+      );
     } else if (zip?.url) {
 
       this.iframeRef.current?.contentWindow.postMessage({ type: 'nmr-wrapper:load', data: { type: 'url', data: [`${zip.url}/file.zip`] } }, '*');
@@ -226,7 +246,7 @@ export default class NMRiumDisplayer extends React.Component {
 
       const cleaned = cleaningNMRiumData(nmriumState);
 
-      if (zip?.label) this.patchZipName(cleaned, zip?.label);
+      if (zip?.label) this.patchSpectraName(cleaned, zip?.label);
       if (molfile) { cleaned.molecules = [{ molfile }]; }
 
       this.iframeRef.current?.contentWindow.postMessage({ type: 'nmr-wrapper:load', data: { type: 'nmrium', data: cleaned } }, '*');
@@ -237,13 +257,13 @@ export default class NMRiumDisplayer extends React.Component {
     LoadingActions.stop.defer();
   }
 
-  patchZipName(nmriumData, zipLabel) {
+  patchSpectraName(nmriumData, label) {
     if (!nmriumData) return;
     const root = nmriumData.data || nmriumData;
     root.spectra.forEach((s) => {
-      s.display = { ...s.display, name: zipLabel };
+      s.display = { ...s.display, name: label };
       if (s.info) {
-        s.info.name = zipLabel;
+        s.info.name = label;
       }
     });
   }
@@ -347,9 +367,12 @@ export default class NMRiumDisplayer extends React.Component {
 
     const zipUrlWithFile = effectiveZipUrl !== undefined ? `${effectiveZipUrl}/file.zip` : undefined;
     const firstJcampMatch = !isZipBased && root.spectra.map((s) => this.findMatchingJcamp(s, jcampSpectra)).find(Boolean);
+    // `spectrum.<ext>` serves the XYDATA block alone, for the same reason as in
+    // `trySendUrlsToNMRium`: whenever these references are actually fetched back, a chemspectra
+    // `##DATA TYPE=LINK` bundle hands the wrapper's parser a data-less entry.
     const jdxUrlWithFile = firstJcampMatch
-      ? `${firstJcampMatch.url}/file.${this.getFileExtension(firstJcampMatch.label) || 'jdx'}`
-      : (jdxUrl ? `${jdxUrl}/file.jdx` : undefined);
+      ? `${firstJcampMatch.url}/spectrum.${this.getFileExtension(firstJcampMatch.label) || 'jdx'}`
+      : (jdxUrl ? `${jdxUrl}/spectrum.jdx` : undefined);
     const preferredUrl = (isZipBased ? zipUrlWithFile : jdxUrlWithFile) || zipUrlWithFile || jdxUrlWithFile;
     if (!preferredUrl) return;
 
@@ -372,8 +395,8 @@ export default class NMRiumDisplayer extends React.Component {
           || (jcampSpectra.length === 1 ? this.getFileExtension(jcampSpectra[0].label) : '')
           || 'jdx';
         const fallbackJcampUrl = match
-          ? `${match.url}/file.${ext}`
-          : (jdxUrl ? `${jdxUrl}/file.${ext}` : jdxUrlWithFile);
+          ? `${match.url}/spectrum.${ext}`
+          : (jdxUrl ? `${jdxUrl}/spectrum.${ext}` : jdxUrlWithFile);
         if (fallbackJcampUrl) {
           s.source.jcampURL = fallbackJcampUrl;
           spectrumSourceUrl = fallbackJcampUrl;
@@ -660,10 +683,17 @@ export default class NMRiumDisplayer extends React.Component {
         </Modal.Header>
 
         <Modal.Body>
+          {/*
+            The wrapper is a cross-origin frame that fetches the jcamp/zip back from this ELN
+            (see the `type:'url'` payloads above). When the ELN is reachable only on loopback or a
+            private address, Chrome's Local Network Access check denies that fetch outright unless
+            the embedder delegates the permission, so keep `local-network-access` in `allow`.
+          */}
           <iframe
             id="nmrium_wrapper"
             className="spectra-editor"
             src={nmriumWrapperHost}
+            allow="local-network-access"
             allowFullScreen
             ref={this.iframeRef}
             onLoad={this.handleIframeLoad}

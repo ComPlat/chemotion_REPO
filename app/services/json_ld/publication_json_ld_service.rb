@@ -22,11 +22,10 @@ module JsonLd
     end
 
     def generate_reaction_study
-      reaction_doi = @publication.doi
       {
         '@context': "https:\/\/schema.org",
         '@type': 'Study',
-        '@id': doi_url(reaction_doi.full_doi),
+        '@id': publication_id_url(@publication),
         'dct:conformsTo': conformance_declarations('Study'),
         name: "CRR-#{@publication.id}",
         trackingItemName: RepoTrackerService.tracking_item_name(@publication),
@@ -34,7 +33,7 @@ module JsonLd
         keywords: generate_keywords(@publication),
         license: @publication.rights_data,
         publisher: publisher_info,
-        url: publication_url(reaction_doi.suffix),
+        url: publication_page_url(@publication),
         dateCreated: format_date(@publication.created_at),
         dateModified: format_date(@publication.updated_at),
         datePublished: format_date(@publication.published_at || @publication.updated_at, :datetime),
@@ -67,18 +66,17 @@ module JsonLd
     end
 
     def generate_container_dataset
-      container_doi = @publication.doi
       {
         '@context': "https:\/\/schema.org",
         '@type': 'Dataset',
-        '@id': doi_url(container_doi.full_doi),
+        '@id': publication_id_url(@publication),
         'dct:conformsTo': conformance_declarations('Dataset'),
         name: publication_title(@publication),
         description: publication_description(@publication),
         keywords: generate_keywords(@publication),
         license: @publication.rights_data,
         publisher: publisher_info,
-        url: publication_url(container_doi.suffix),
+        url: publication_page_url(@publication),
         dateCreated: format_date(@publication.created_at),
         dateModified: format_date(@publication.updated_at),
         datePublished: format_date(@publication.published_at || @publication.updated_at, :datetime),
@@ -102,7 +100,7 @@ module JsonLd
       return nil unless sample && sample_doi
       {
         '@type': 'Study',
-        '@id': doi_url(sample_doi.full_doi),
+        '@id': publication_id_url(sample_publication),
         'dct:conformsTo': conformance_declarations('Study'),
         name: publication_title(sample_publication),
         trackingItemName: RepoTrackerService.tracking_item_name(sample_publication),
@@ -111,7 +109,7 @@ module JsonLd
         keywords: generate_keywords(sample_publication),
         license: sample_publication.rights_data,
         publisher: publisher_info,
-        url: publication_url(sample_doi.suffix),
+        url: publication_page_url(sample_publication),
         dateCreated: format_date(sample_publication.created_at),
         dateModified: format_date(sample_publication.updated_at),
         datePublished: format_date(sample_publication.published_at || sample_publication.updated_at, :datetime),

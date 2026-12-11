@@ -116,8 +116,24 @@ module Entities
       object.comments.count
     end
 
+    # A scheme-only reaction's reserved DOI is never registered (Publication#public_doi).
+    def doi
+      object.doi unless object.publication&.scheme_only
+    end
+
+    def publication
+      object.publication&.public_record(viewer: options[:current_user] || options[:policy].try(:user))
+    end
+
     def variations
       object.variations.map(&:deep_symbolize_keys)
+    end
+
+    # A decimal column reaches JSON as a string ("0.05"), and the numeric input
+    # in the scheme tab rejects anything but a number - it drew a saved reaction
+    # volume as "n.d.". Hand it a number.
+    def volume
+      object.volume&.to_f
     end
   end
 end

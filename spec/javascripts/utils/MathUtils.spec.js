@@ -146,6 +146,14 @@ describe('validDigit', () => {
     const expected = '1234567890';
     expect(result).toEqual(expected);
   });
+
+  // The Number.isFinite guard lets these through, but toFixed still hands back
+  // exponential notation for them, which has no fractional part to measure.
+  it('does not throw on numbers that toFixed renders in exponential notation', () => {
+    expect(validDigit(1e21, 3).toString()).toEqual('1e+21');
+    expect(validDigit(5e30, 3).toString()).toEqual('5e+30');
+    expect(validDigit(-1e21, 3).toString()).toEqual('-1e+21');
+  });
 });
 
 describe('correctPrefix', () => {
@@ -197,5 +205,36 @@ describe('number formatting', () => {
     expect(parseNumericString('')).toEqual(NaN);
     expect(parseNumericString(1)).toEqual(1);
     expect(parseNumericString(NaN)).toEqual(NaN);
+  });
+});
+
+describe('validDigit with a value that is not a finite number', () => {
+  // Infinity.toFixed(10) is "Infinity" - no decimal point - so splitting on '.'
+  // gave a single element and reading .replace off the missing second one threw.
+  // Reported from Material.createParagraph, which reaches here via correctPrefix.
+  it('treats Infinity as zero instead of throwing', () => {
+    expect(validDigit(Infinity, 3).toString()).toEqual(validDigit(0, 3).toString());
+  });
+
+  it('treats -Infinity as zero instead of throwing', () => {
+    expect(validDigit(-Infinity, 3).toString()).toEqual(validDigit(0, 3).toString());
+  });
+
+  it('keeps treating NaN as zero', () => {
+    expect(validDigit(NaN, 3).toString()).toEqual(validDigit(0, 3).toString());
+  });
+});
+
+describe('correctPrefix with a value that is not a finite number', () => {
+  it('returns false for Infinity, so the caller omits the term', () => {
+    expect(correctPrefix(Infinity, 3)).toBe(false);
+  });
+
+  it('returns false for NaN', () => {
+    expect(correctPrefix(NaN, 3)).toBe(false);
+  });
+
+  it('still formats a finite amount', () => {
+    expect(correctPrefix(0.5, 3)).toEqual('500 m');
   });
 });

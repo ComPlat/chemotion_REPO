@@ -107,6 +107,7 @@ export default class CollaboratorFetcher {
     }).then(response => response.json());
   }
 
+  // Resolves to the server's JSON, or to { error } when the request failed.
   static loadOrcidByUserId(params) {
     return fetch('/api/v1/collaborators/load_orcid', {
       credentials: 'same-origin',
@@ -117,8 +118,29 @@ export default class CollaboratorFetcher {
       },
       body: JSON.stringify(params)
     }).then(response => response.json())
-      .then(json => json)
-      .catch((errorMessage) => { console.log(errorMessage); });
+      .catch((errorMessage) => {
+        console.log(errorMessage);
+        return { error: 'The ORCID iDs could not be loaded. Please try again.' };
+      });
+  }
+
+  // The ORCID iD and current affiliations from the profiles of the given users:
+  // { affiliations: [{ id, orcid, affiliations: [{ id, label, ror_id }] }] }, or { error } when
+  // the request failed.
+  static loadProfileAffiliations(params) {
+    return fetch('/api/v1/collaborators/load_affiliations', {
+      credentials: 'same-origin',
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(params)
+    }).then(response => response.json())
+      .catch((errorMessage) => {
+        console.log(errorMessage);
+        return { error: 'Could not load the profile. Please try again.' };
+      });
   }
 
   static fetchUsersByNameFirst(name, first, email) {

@@ -426,7 +426,7 @@ export class ContainerDatasetModalContent extends Component {
   }
 
   renderAttachmentRow(attachment) {
-    const { readOnly } = this.props;
+    const { readOnly, isPublic } = this.props;
     return (
       <div className="attachment-row" key={attachment.id}>
         {attachmentThumbnail(attachment)}
@@ -465,7 +465,7 @@ export class ContainerDatasetModalContent extends Component {
           ) : (
             <>
               <ButtonToolbar>
-                {downloadButton(attachment)}
+                {downloadButton(attachment, isPublic)}
                 <ThirdPartyAppButton attachment={attachment} options={this.thirdPartyApps} />
                 <EditButton attachment={attachment} onChange={this.props.onChange} />
                 {annotateButton(attachment, () => {

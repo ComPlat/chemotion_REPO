@@ -17,6 +17,7 @@ const EMPTY_FILTERS = {
   ontologies: [],
   reactionTypes: [],
   embargoes: [],
+  userLabels: [],
 };
 
 const DEFAULT_PER_PAGE = 20;
@@ -33,7 +34,12 @@ const hasAnyFilter = (filters, schemeOnly, query, structureQuery) => (
   || !!structureQuery
 );
 
-const PublicationSearchPage = ({ onResultClick, onPanelOpen, detailOpen }) => {
+const PublicationSearchPage = ({
+  onResultClick,
+  onPanelOpen,
+  detailOpen,
+  selectedHitId,
+}) => {
   // One-shot seed handed across from the welcome page. useState's lazy
   // initializer runs exactly once, so consume() only fires on mount.
   const [seed] = useState(() => consumePublicationSearchSeed());
@@ -225,6 +231,7 @@ const PublicationSearchPage = ({ onResultClick, onPanelOpen, detailOpen }) => {
           sort={sort}
           onResultClick={handleResultClick}
           detailOpen={detailOpen}
+          selectedHitId={selectedHitId}
           onTogglePanel={togglePanel}
           activeFilters={activeFilters}
         />
@@ -237,12 +244,14 @@ PublicationSearchPage.propTypes = {
   onResultClick: PropTypes.func,
   onPanelOpen: PropTypes.func,
   detailOpen: PropTypes.bool,
+  selectedHitId: PropTypes.string,
 };
 
 PublicationSearchPage.defaultProps = {
   onResultClick: null,
   onPanelOpen: null,
   detailOpen: false,
+  selectedHitId: null,
 };
 
 export default PublicationSearchPage;

@@ -25,7 +25,7 @@ const UnsealBtn = (props) => {
           </Tooltip>
         }
       >
-        <Button size="xxsm" variant="success" onClick={fnUnseal}>
+        <Button size="sm" variant="success" onClick={fnUnseal}>
           <i className="fa fa-lock" aria-hidden="true" />
           &nbsp; Locked
         </Button>

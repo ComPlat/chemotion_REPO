@@ -4,6 +4,9 @@ import PropTypes from 'prop-types';
 import { Button, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import MolViewerModal from 'src/components/viewer/MolViewerModal';
 import UIStore from 'src/stores/alt/stores/UIStore';
+// PublicStore holds the moleculeViewer flag for anonymous Repository visitors
+// (UIStore is only populated for authenticated ELN users).
+import PublicStore from 'src/repo/stores/PublicStore';
 
 export default class MolViewerBtn extends Component {
   constructor(props) {
@@ -25,7 +28,7 @@ export default class MolViewerBtn extends Component {
       disabled, fileContent, isPublic, viewType, className
     } = this.props;
     const { show } = this.state;
-    const config = UIStore.getState().moleculeViewer;
+    const config = UIStore.getState().moleculeViewer || PublicStore.getState().moleculeViewer;
     if (isPublic && !config?.featureEnabled) return null;
     if (!fileContent) return null;
 

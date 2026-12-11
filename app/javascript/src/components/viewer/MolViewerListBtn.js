@@ -6,6 +6,9 @@ import { filter } from 'lodash';
 import MolViewerListModal from 'src/components/viewer/MolViewerListModal';
 import ArrayUtils from 'src/utilities/ArrayUtils';
 import UIStore from 'src/stores/alt/stores/UIStore';
+// PublicStore holds the moleculeViewer flag for anonymous Repository visitors
+// (UIStore is only populated for authenticated ELN users).
+import PublicStore from 'src/repo/stores/PublicStore';
 
 export default class MolViewerListBtn extends Component {
   constructor(props) {
@@ -57,7 +60,7 @@ export default class MolViewerListBtn extends Component {
   render() {
     const { container, el, isPublic } = this.props;
     const { openModal } = this.state;
-    const config = UIStore.getState().moleculeViewer;
+    const config = UIStore.getState().moleculeViewer || PublicStore.getState().moleculeViewer;
     if (!el) return null;
     if (isPublic && !config?.featureEnabled) return null;
 

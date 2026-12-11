@@ -5,6 +5,7 @@ import Formula from 'src/repo/others/Formula';
 import PubchemLabels from 'src/components/pubchem/PubchemLabels';
 import ChemotionTag from 'src/repo/chemrepo/ChemotionTag';
 import MolViewerBtn from 'src/components/viewer/MolViewerBtn';
+import molfileHasAtoms from 'src/components/viewer/molfile-utils';
 import RepoConst from 'src/repo/chemrepo/common/RepoConst';
 import zoomSvg from 'src/repo/chemrepo/svg-utils';
 import { ClipboardCopyLink, ClipboardCopyBtn } from './clipboard';
@@ -67,7 +68,7 @@ const MoleculeInfo = ({ molecule, sample_svg_file = '', hasXvial = false, childr
   return (
     <Row>
       <Col sm={4} md={4} lg={4}>
-        {zoomSvg(svgPath, <MolViewerBtn isPublic fileContent={molecule.molfile || '\n  noname\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n'} disabled={false} viewType={`mol_mol_${molecule.id}`} />)}
+        {zoomSvg(svgPath, molfileHasAtoms(molecule.molfile) ? <MolViewerBtn isPublic fileContent={molecule.molfile} disabled={false} viewType={`mol_mol_${molecule.id}`} /> : null)}
       </Col>
       <Col sm={8} md={8} lg={8}>
       <div>

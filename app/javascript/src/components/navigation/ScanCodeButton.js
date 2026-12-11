@@ -1,4 +1,4 @@
-import Quagga from 'quagga';
+import Quagga from '@ericblade/quagga2';
 import React from 'react';
 import {
   Alert, Button, Form, Modal

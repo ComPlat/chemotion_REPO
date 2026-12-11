@@ -22,13 +22,30 @@ function omniauthLabel(icon, name) {
   return name;
 }
 
-const handleLoginSubmit = async ({ form, url }) => {
+const handleLoginSubmit = async ({ form, url, fromExpired = false }) => {
   const res = await submitAsForm({
     url, form, prefix: 'user', method: 'POST'
   });
   const { status, redirected } = res;
   if (redirected) {
     window.location = res.url;
+  }
+  // A wrong password re-renders the form with 200. 422 is Rails rejecting the
+  // CSRF token: the session this page was rendered for is gone (it timed out or
+  // was reset), so retrying from here can never succeed. Reload for a new token.
+  // A 422 on the reloaded page means a new token did not help either: the browser
+  // is not keeping the session cookie, so another reload would only loop.
+  if (status === 422 && fromExpired) {
+    return {
+      status,
+      html: '<body><div class="alert alert-danger">Login failed because your browser did not keep the session '
+        + 'cookie. Please allow cookies for this site. If they are allowed, reload this page and try again, '
+        + 'or contact the administrator.</div></body>',
+    };
+  }
+  if (status === 422) {
+    window.location = `${url}?login=${encodeURIComponent(form.login)}&expired=1`;
+    return { status };
   }
   let html;
   let content;
@@ -46,7 +63,7 @@ const handleLoginSubmit = async ({ form, url }) => {
 };
 
 function ExtendedSignInForm({
-  url, rememberable, username = '', fromInvalid = false
+  url, rememberable, username = '', fromInvalid = false, fromExpired = false
 }) {
   const [form, setForm] = formValueHandler({
     login: username || '',
@@ -85,19 +102,27 @@ function ExtendedSignInForm({
     }
   }, [fromInvalid]);
 
+  useEffect(() => {
+    if (fromExpired) {
+      replaceWarningsInLogin(
+        '<body><div class="alert alert-warning">The login page had expired. Please log in again.</div></body>',
+      );
+    }
+  }, [fromExpired]);
+
   const handleSubmit = useCallback(async (e) => {
     e?.preventDefault();
     setForm('otp_attempt', '');
-    const resText = await handleLoginSubmit({ form, url });
+    const resText = await handleLoginSubmit({ form, url, fromExpired });
     if (resText.html) {
       setShowOtp(false);
       setWrongOtp(false);
       replaceWarningsInLogin(resText.html);
-    } else if (resText.content.otp_required) {
+    } else if (resText.content?.otp_required) {
       setShowOtp(true);
       setWrongOtp(resText.content.otp_wrong);
     }
-  }, [form]);
+  }, [form, fromExpired]);
 
   return (
     <>
@@ -160,12 +185,14 @@ ExtendedSignInForm.propTypes = {
   url: PropTypes.string.isRequired,
   username: PropTypes.string,
   rememberable: PropTypes.bool.isRequired,
-  fromInvalid: PropTypes.bool
+  fromInvalid: PropTypes.bool,
+  fromExpired: PropTypes.bool,
 };
 
 ExtendedSignInForm.defaultProps = {
   username: '',
-  fromInvalid: false
+  fromInvalid: false,
+  fromExpired: false,
 };
 
 function SignInForm({ authenticityToken }) {
@@ -245,8 +272,8 @@ function SignInForm({ authenticityToken }) {
           </Form.Group>
         </div>
         <div>
-          <Button type="submit" size="sm" variant="primary">
-            <i className="fa fa-sign-in" />
+          <Button type="submit" size="sm" variant="primary" aria-label="Log in">
+            <i className="fa fa-sign-in" aria-hidden="true" />
           </Button>
         </div>
       </div>
@@ -321,5 +348,6 @@ NewSession.defaultProps = {
 export default NewSession;
 
 export {
-  ExtendedSignInForm
+  ExtendedSignInForm,
+  handleLoginSubmit,
 };

@@ -74,6 +74,9 @@ module Chemotion
                            return { error: 'Invalid publication type' }
                          end
 
+          # A scheme-only publication's package would carry its unregistered DOI.
+          publications = publications.not_scheme_only
+
           # Use the publication zip_download_url from taggable_data
           # Apply ZIP check, sorting, and pagination here to ensure consistent results
           list = publications.where(Arel.sql("taggable_data ->> 'zip_download_url' IS NOT NULL"))
@@ -109,6 +112,7 @@ module Chemotion
               @publication = Publication.includes(:element, :doi).find(params[:id])
               # Check if publication is accessible (published and not embargoed)
               error!('404 Not Found', 404) unless @publication.state == Publication::STATE_COMPLETED
+              error!('404 Not Found', 404) if @publication.scheme_only
             rescue ActiveRecord::RecordNotFound
               error!('404 Not Found', 404)
             end

@@ -17,6 +17,7 @@ import CalendarActions from 'src/stores/alt/actions/CalendarActions';
 import InboxStore from 'src/stores/alt/stores/InboxStore';
 import { formatDate } from 'src/utilities/timezoneHelper';
 import UIStore from 'src/stores/alt/stores/UIStore';
+import UserStore from 'src/stores/alt/stores/UserStore';
 
 import NotificationButton from 'src/apps/mydb/mainNavigation/topbar/NotificationButton';
 
@@ -28,7 +29,25 @@ const changeUrl = (url, urlTitle) => (url ? (
   <span />
 ));
 
-const handleNotification = (nots, act, needCallback = true) => {
+// Opt-in, per user: unless the profile says otherwise, new messages only raise
+// the bell badge and stay in the Notifications modal instead of stacking as
+// pop-ups over the page. `profile` is the /profiles payload (kept current by
+// UserActions.updateUserProfile), `currentUser.profile` the copy shipped with
+// the user; either answering `true` enables the pop-ups.
+const popupEnabled = () => {
+  const { profile, currentUser } = UserStore.getState();
+  const data = profile?.data || currentUser?.profile?.data || {};
+  return data.notification_popup === true;
+};
+
+// A finished report pops up whatever the setting: the user is waiting for it,
+// and nothing else on the page says it is ready. Matches
+// Channel::REPORT_GENERATOR_NOTIFICATION.
+const REPORT_READY_SUBJECT = 'Report Generator Notification';
+
+const newestId = (messages) => _.max(_.map(messages, 'id')) || 0;
+
+const handleNotification = (nots, act, needCallback = true, showPopup = true) => {
   nots.forEach((n) => {
     if (act === 'rem') {
       NotificationActions.removeByUid(n.id);
@@ -46,32 +65,36 @@ const handleNotification = (nots, act, needCallback = true) => {
         );
       }
 
-      const notification = {
-        title: `From ${n.sender_name} on ${infoTimeString}`,
-        message: newText,
-        level: n.content.level || 'warning',
-        dismissible: 'button',
-        autoDismiss: n.content.autoDismiss || 5,
-        position: n.content.position || 'tr',
-        uid: n.id,
-        action: {
-          label: (
-            <span>
-              <i className="fa fa-check" aria-hidden="true" />
-              &nbsp;&nbsp;Got it
-            </span>
-          ),
-          callback() {
-            if (needCallback) {
-              const params = { ids: [] };
-              params.ids[0] = n.id;
-              MessagesFetcher.acknowledgedMessage(params);
-              // .then((result) => { console.log(JSON.stringify(result)); });
-            }
+      // The pop-up is optional; the actions below it are not, so they keep
+      // running (collection refreshes, inbox reloads, ...) either way.
+      if (showPopup) {
+        const notification = {
+          title: `From ${n.sender_name} on ${infoTimeString}`,
+          message: newText,
+          level: n.content.level || 'warning',
+          dismissible: 'button',
+          autoDismiss: n.content.autoDismiss || 5,
+          position: n.content.position || 'tr',
+          uid: n.id,
+          action: {
+            label: (
+              <span>
+                <i className="fa fa-check" aria-hidden="true" />
+                &nbsp;&nbsp;Got it
+              </span>
+            ),
+            callback() {
+              if (needCallback) {
+                const params = { ids: [] };
+                params.ids[0] = n.id;
+                MessagesFetcher.acknowledgedMessage(params);
+                // .then((result) => { console.log(JSON.stringify(result)); });
+              }
+            },
           },
-        },
-      };
-      NotificationActions.add(notification);
+        };
+        NotificationActions.add(notification);
+      }
 
       const { currentPage, itemsPerPage } = InboxStore.getState();
       const { currentCollection } = UIStore.getState();
@@ -173,6 +196,9 @@ export default function NoticeButton() {
 
   const [showModal, setShowModal] = useState(false);
   const [dbNotices, setDbNotices] = useState([]);
+  // The newest message the page loaded with, taken from the first fetch that got
+  // an answer: a report newer than that finished while the page was open.
+  const loadedUpToIdRef = useRef(null);
   const [serverVersion, setServerVersion] = useState('');
   const [localVersion, setLocalVersion] = useState('');
 
@@ -195,12 +221,14 @@ export default function NoticeButton() {
     if (remainTime < idleTimeoutRef.current) {
       const { attachmentNotificationStore } = context;
       MessagesFetcher.fetchMessages(0).then((result) => {
+        if (result.failed) return;
         result.messages.forEach((message) => {
           if (message.subject === 'Send TPA attachment arrival notification') {
             attachmentNotificationStore.addMessage(message);
           }
         });
         result.messages.sort((a, b) => a.id - b.id);
+        loadedUpToIdRef.current = loadedUpToIdRef.current ?? newestId(result.messages);
         setDbNotices(result.messages);
         setServerVersion(result.version);
       });
@@ -264,6 +292,8 @@ export default function NoticeButton() {
     MessagesFetcher.fetchMessages(0).then((result) => {
       result.messages.sort((a, b) => a.id - b.id);
       setShowModal(true);
+      if (result.failed) return;
+      loadedUpToIdRef.current = loadedUpToIdRef.current ?? newestId(result.messages);
       setDbNotices(result.messages);
     });
   }, []);
@@ -401,7 +431,14 @@ export default function NoticeButton() {
     const remMessages = _.filter(prevNots, (o) => !_.includes(currentNotIds, o.id));
 
     if (Object.keys(newMessages).length > 0) {
-      handleNotification(newMessages, 'add');
+      // Unread reports from before the page loaded follow the setting; popping
+      // those up on every load would bring back what the setting turned off.
+      const [reports, others] = _.partition(
+        newMessages,
+        (n) => n.subject === REPORT_READY_SUBJECT && n.id > loadedUpToIdRef.current
+      );
+      handleNotification(reports, 'add', true, true);
+      handleNotification(others, 'add', true, popupEnabled());
     }
     if (Object.keys(remMessages).length > 0) {
       handleNotification(remMessages, 'rem');

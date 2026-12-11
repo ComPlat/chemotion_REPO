@@ -189,6 +189,11 @@ const NewVersionModal = (props) => {
         break;
     }
     promise.then((json) => {
+      if (!json?.newVerCol) {
+        // the fetcher has already reported the failure; let the user try again
+        setNewVersion(prevState => ({ ...prevState, disableSubmit: false }));
+        return;
+      }
       setNewVersion(prevState => ({
         ...prevState,
         show: true,

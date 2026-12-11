@@ -17,7 +17,7 @@ import ImageModal from 'src/components/common/ImageModal';
 import { hNmrCount, cNmrCount, instrumentText } from 'src/utilities/ElementUtils';
 import { contentToText } from 'src/utilities/quillFormat';
 import { chmoConversions } from 'src/components/OlsComponent';
-import { getAttachmentFromContainer } from 'src/utilities/imageHelper';
+import { containerHasFiles, getAttachmentFromContainer } from 'src/utilities/imageHelper';
 import {
   JcampIds, BuildSpcInfos, BuildSpcInfosForNMRDisplayer, isNMRKind
 } from 'src/utilities/SpectraHelper';
@@ -307,6 +307,7 @@ export default class ReactionDetailsContainers extends Component {
           <div className="preview border d-flex align-items-center">
             <ImageModal
               attachment={attachment}
+              hasFiles={containerHasFiles(container)}
               popObject={{
                 title: container.name,
               }}

@@ -59,6 +59,7 @@ module PublicHelpers
       p[:xvialCom] = build_xvial_com(p[:molecule][:inchikey], current_user&.id)
       p[:zip_download_url] = product_publication.taggable_data.dig('zip_download_url') if product_publication && product_publication.taggable_data
       p[:chemotion_zip_url] = product_publication.taggable_data.dig('chemotion_zip_url') if product_publication && product_publication.taggable_data
+      p[:components] = Repo::MixtureComponents.serialize(reaction.products.find { |s| s.id == p[:id] })
       pub_product_tag = pub_product[:tag][:taggable_data]
       next if pub_product_tag.nil?
 
@@ -66,7 +67,9 @@ module PublicHelpers
         p[:versions] = pub_product_tag['versions'].reduce([]) do |versions, version_id|
           sample = Sample.find(version_id)
           if sample&.publication&.state == 'completed'
-            versions.append Entities::SampleEntity.represent(sample, serializable: true)
+            version = Entities::SampleEntity.represent(sample, serializable: true)
+            version[:components] = Repo::MixtureComponents.serialize(sample)
+            versions.append version
           end
           versions
         end
@@ -85,7 +88,10 @@ module PublicHelpers
 
     reaction_versions = reaction.versions&.map do |version_id|
       ver_re = Reaction.find_by(id: version_id)
-      { id: ver_re.id, name: ver_re.name, short_label: ver_re.short_label, doi: ver_re.doi&.full_doi } if ver_re.present?
+      next if ver_re.nil?
+
+      doi = ver_re.doi&.full_doi unless ver_re.publication&.scheme_only
+      { id: ver_re.id, name: ver_re.name, short_label: ver_re.short_label, doi: doi }
     end
 
     entities[:publication]['review']['history'] = []
@@ -103,7 +109,10 @@ module PublicHelpers
     entities[:versions] = reaction_versions
     entities[:elementType] = 'reaction'
     entities[:segments] = Labimotion::SegmentEntity.represent(reaction.segments)
-    entities[:publication][:concept] = Entities::ConceptEntity.represent(concept) if ENV['REPO_VERSIONING'] == 'true'
+    # A scheme-only reaction's concept DOI is no more registered than its own.
+    if ENV['REPO_VERSIONING'] == 'true' && !pub.scheme_only
+      entities[:publication][:concept] = Entities::ConceptEntity.represent(concept)
+    end
     fundings = Repo::FetchHandler.get_funding_references(reaction)
     entities[:fundingReferences] = fundings if fundings.present?
     entities
@@ -129,13 +138,51 @@ module PublicHelpers
     build_molecule_response(molecule, pub_samples)
   end
 
+  # SQL condition limiting `column` to the published `element_type` ('Sample' or 'Reaction')
+  # with an analysis of one of the ontology `term_ids`; nil when none is a term id. The ids are
+  # resolved beforehand: joined into the paged query, publication_ontologies ran as a nested loop
+  # of ~25 s per statement and repeated an element once per matching analysis.
+  def ontology_filter_sql(element_type, column, term_ids)
+    terms = Array(term_ids).grep(/\A[[:alpha:]]+:\d+\z/)
+    return if terms.empty?
+
+    scope = if RepoSearchConfig.use_mv == true
+              VPublicationSearch.where(element_type: element_type)
+                                .where('ontology_term_ids && ARRAY[?]::text[]', terms)
+            else
+              PublicationOntologies.where(element_type: element_type, term_id: terms)
+            end
+    ids = scope.distinct.pluck(:element_id)
+    return 'FALSE' if ids.empty?
+
+    ActiveRecord::Base.sanitize_sql_array(["#{column} IN (?)", ids])
+  end
+
+  # SQL selecting `element_id, ana_cnt`, the number of published analyses, for the published
+  # `element_type` rows among `ids`. With RepoSearchConfig.use_mv on it is v_publication_search's
+  # ana_count, which keeps it in step with ontology_filter_sql and takes ~4 ms for 100 ids.
+  # publication_ontologies, counted otherwise, finds an analysis by parsing its ancestry, so the
+  # same count takes ~3 s.
+  def ana_cnt_sql(element_type, ids)
+    scope = if RepoSearchConfig.use_mv == true
+              VPublicationSearch.where(element_type: element_type, element_id: ids)
+                                .select('element_id, ana_count AS ana_cnt')
+            else
+              PublicationOntologies.where(element_type: element_type, element_id: ids)
+                                   .group(:element_id).select('element_id, COUNT(*) AS ana_cnt')
+            end
+    scope.to_sql
+  end
+
   private
 
+  # Binds the author ids: interpolated, and with the endpoints' /^...$/ check accepting a value if any
+  # one of its lines matched, a second line of adv_val could append SQL.
   def build_author_filter_sql(adv_flag, adv_type, adv_val)
     if adv_flag.present? && adv_flag == true && adv_type.present? && adv_type == 'Authors' && adv_val.present?
-      <<~SQL
+      ActiveRecord::Base.sanitize_sql_array([<<~SQL.squish, Array(adv_val).map(&:to_s)])
         INNER JOIN publication_authors rs on rs.element_id = samples.id and rs.element_type = 'Sample' and rs.state = 'completed'
-        and rs.author_id in ('#{adv_val.join("','")}')
+        and rs.author_id in (?)
       SQL
     else
       ''
@@ -210,7 +257,8 @@ module PublicHelpers
       ana_infos: ana_infos, pub_info: pub_info, segments: segments, published_at: pub.published_at,
       molecular_mass: sample.molecular_mass, sum_formula: sample.sum_formula,
       decoupled: sample.decoupled, molfile: sample.molfile,
-      isPublisher: isPublisher, new_version: sample.new_version, versions: sample_versions, concept: concept
+      isPublisher: isPublisher, new_version: sample.new_version, versions: sample_versions, concept: concept,
+      sample_type: sample.sample_type, components: Repo::MixtureComponents.serialize(sample)
     )
   end
 
@@ -372,5 +420,71 @@ module PublicHelpers
     header('Content-Disposition', "attachment; filename=\"#{filename}\"")
 
     export.read
+  end
+
+  def embargo_publication_scopes(embargo_collection)
+    [
+      Publication.where(ancestry: '/', element: embargo_collection.samples),
+      Publication.where(ancestry: '/', element: embargo_collection.reactions),
+    ]
+  end
+
+  # Counts per publication state for the whole bundle, so the list can be
+  # filtered by state without losing sight of what the bundle still holds
+  # (the element list itself only ever carries the requested page).
+  def embargo_state_counts(embargo_collection)
+    embargo_publication_scopes(embargo_collection)
+      .map { |scope| scope.group(:state).count }
+      .inject { |acc, counts| acc.merge(counts) { |_state, a, b| a + b } } || {}
+  end
+
+  def build_embargo_elements(embargo_collection, state = nil)
+    anasql = <<~SQL.squish
+      publications.*, (select count(*) from publication_ontologies po where po.element_type = publications.element_type and po.element_id = publications.element_id) as ana_cnt
+    SQL
+    scopes = embargo_publication_scopes(embargo_collection)
+    scopes = scopes.map { |scope| scope.where(state: state) } if state.present?
+    sample_list, reaction_list = scopes.map { |scope| scope.select(anasql).order(updated_at: :desc) }
+
+    (sample_list + reaction_list).map { |e| build_embargo_element(e) }
+  end
+
+  def embargo_svg_and_title(element, element_type)
+    case element_type
+    when 'Sample'
+      [element.sample_svg_file, element.short_label]
+    when 'Reaction'
+      [element.reaction_svg_file, element.short_label]
+    else
+      [nil, nil]
+    end
+  end
+
+  def embargo_published_by_name(pub)
+    return nil if pub.published_by.nil?
+
+    User.with_deleted.find(pub.published_by)&.name
+  end
+
+  # Display names of a submission's authors, in their stored order.
+  def embargo_author_names(pub)
+    Array(pub.taggable_data&.dig('creators')).filter_map do |c|
+      next unless c.is_a?(Hash)
+
+      c['name'].presence || [c['givenName'], c['familyName']].compact_blank.join(' ').presence
+    end
+  end
+
+  def build_embargo_element(pub)
+    element_type = pub.element&.class&.name
+    svg_file, title = embargo_svg_and_title(pub.element, element_type)
+    scheme_only = element_type == 'Reaction' && pub.taggable_data && pub.taggable_data['scheme_only']
+
+    {
+      id: pub.element_id, pub_id: pub.id, svg: svg_file, type: element_type, title: title,
+      published_at: pub.published_at&.strftime('%Y-%m-%d'), published_by: embargo_published_by_name(pub),
+      submit_at: pub.created_at, state: pub.state, scheme_only: scheme_only, ana_cnt: pub.ana_cnt,
+      authors: embargo_author_names(pub)
+    }
   end
 end

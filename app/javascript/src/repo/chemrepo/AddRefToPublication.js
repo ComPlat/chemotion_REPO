@@ -13,7 +13,7 @@ import { createCitationTypeMap } from 'src/apps/mydb/elements/details/literature
 
 const Cite = require('citation-js');
 
-const buildEmpty = (elementType) => {
+const emptyReferenceForm = (elementType) => {
   const keys = Object.keys(createCitationTypeMap(elementType || ''));
   return {
     title: '',
@@ -33,6 +33,39 @@ const isManualReady = (form) => (
   && ((form.url || '').trim() !== '' || (form.doi || '').trim() !== '')
 );
 
+// What the literature API expects for a new reference, from the form above.
+const referencePayload = (lit) => ({
+  is_new: true,
+  doi: lit.doi ? (sanitizeDoi(lit.doi) || '') : '',
+  isbn: lit.isbn || '',
+  url: (lit.url || '').trim().replace(/ +/g, ' '),
+  title: (lit.title || '').trim().replace(/ +/g, ' '),
+  litype: lit.litype,
+  refs: lit.refs && Object.keys(lit.refs).length > 0
+    ? { bibtex: lit.refs.bibtex, bibliography: lit.refs.bibliography }
+    : undefined,
+});
+
+// Resolves the DOI typed into the form and fills in its title, year and citation texts.
+const lookupDoi = async (form) => {
+  const rawDoi = form.doi_isbn;
+  const json = await Cite.async(sanitizeDoi(rawDoi));
+  const enriched = { ...form, doi: rawDoi };
+  if (!(json && json.data && json.data.length > 0)) return enriched;
+
+  const data = json.data[0];
+  const citation = new Cite(data);
+  return {
+    ...enriched,
+    title: data.title || enriched.title || '',
+    year: (data.issued && data.issued['date-parts'] && data.issued['date-parts'][0]) || enriched.year,
+    refs: {
+      bibtex: citation.format('bibtex'),
+      bibliography: json.format('bibliography'),
+    },
+  };
+};
+
 const AddRefToPublication = ({
   elementType, elementId, isPublisher, isReviewer, onAdded,
 }) => {
@@ -40,13 +73,13 @@ const AddRefToPublication = ({
 
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState(buildEmpty(elementType));
+  const [form, setForm] = useState(emptyReferenceForm(elementType));
   const [msg, setMsg] = useState(null);
 
   const citationTypeMap = createCitationTypeMap(elementType || '');
 
   const resetForm = () => {
-    setForm(buildEmpty(elementType));
+    setForm(emptyReferenceForm(elementType));
     setMsg(null);
   };
 
@@ -61,25 +94,13 @@ const AddRefToPublication = ({
     setForm((prev) => ({ ...prev, [field]: value }));
   };
 
-  const payloadFrom = (lit) => ({
-    is_new: true,
-    doi: lit.doi ? (sanitizeDoi(lit.doi) || '') : '',
-    isbn: lit.isbn || '',
-    url: (lit.url || '').trim().replace(/ +/g, ' '),
-    title: (lit.title || '').trim().replace(/ +/g, ' '),
-    litype: lit.litype,
-    refs: lit.refs && Object.keys(lit.refs).length > 0
-      ? { bibtex: lit.refs.bibtex, bibliography: lit.refs.bibliography }
-      : undefined,
-  });
-
   const postReference = async (payload) => {
     await LiteraturesFetcher.postElementReference({
       element: { type: elementType, id: elementId },
       literature: payload,
     });
     if (typeof onAdded === 'function') onAdded();
-    setForm(buildEmpty(elementType));
+    setForm(emptyReferenceForm(elementType));
     setMsg(null);
     setBusy(false);
     setOpen(false);
@@ -91,22 +112,7 @@ const AddRefToPublication = ({
     setBusy(true);
     setMsg(null);
     try {
-      const json = await Cite.async(sanitizeDoi(rawDoi));
-      let enriched = { ...form, doi: rawDoi };
-      if (json && json.data && json.data.length > 0) {
-        const data = json.data[0];
-        const citation = new Cite(data);
-        enriched = {
-          ...enriched,
-          title: data.title || enriched.title || '',
-          year: (data.issued && data.issued['date-parts'] && data.issued['date-parts'][0]) || enriched.year,
-          refs: {
-            bibtex: citation.format('bibtex'),
-            bibliography: json.format('bibliography'),
-          },
-        };
-      }
-      await postReference(payloadFrom(enriched));
+      await postReference(referencePayload(await lookupDoi(form)));
     } catch (err) {
       const text = (err && err.error) || `Could not fetch metadata for DOI ${rawDoi}.`;
       setMsg({ variant: 'danger', text });
@@ -118,7 +124,7 @@ const AddRefToPublication = ({
     setBusy(true);
     setMsg(null);
     try {
-      await postReference(payloadFrom(form));
+      await postReference(referencePayload(form));
     } catch (err) {
       const text = (err && err.error) || 'Could not add reference.';
       setMsg({ variant: 'danger', text });
@@ -245,4 +251,7 @@ AddRefToPublication.defaultProps = {
   onAdded: null,
 };
 
+export {
+  emptyReferenceForm, isDoiReady, isManualReady, referencePayload, lookupDoi,
+};
 export default AddRefToPublication;

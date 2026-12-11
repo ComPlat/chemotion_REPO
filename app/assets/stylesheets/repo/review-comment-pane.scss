@@ -1,0 +1,16 @@
+// Review/comment side pane shown next to the element detail tabs in MyDB.
+// It scrolls on its own instead of riding the detail card's scroll container,
+// and sticks to the top so its scrollbar stays reachable while the left
+// column is scrolled.
+.repo-comment-pane {
+  position: sticky;
+  top: 0;
+  max-height: calc(100vh - 12rem);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+
+  // Long unbreakable tokens (DOI, InChI, SMILES) are what push the pane wide,
+  // so wrap them instead of letting them force a horizontal scrollbar.
+  overflow-wrap: anywhere;
+}

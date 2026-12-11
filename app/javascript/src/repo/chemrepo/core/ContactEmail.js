@@ -9,7 +9,12 @@ function ContactEmail(props) {
   };
 
   return (
-    <Button size={size} onClick={handleSendEmail} variant='outline-primary'>
+    <Button
+      size={size}
+      onClick={handleSendEmail}
+      variant='outline-primary'
+      aria-label={label || `Send an email to ${email}`}
+    >
       <i className="fa fa-envelope-o" aria-hidden="true" />
       {` ${label}`}
     </Button>

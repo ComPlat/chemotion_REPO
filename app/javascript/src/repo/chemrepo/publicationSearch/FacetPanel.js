@@ -3,6 +3,8 @@ import PropTypes from 'prop-types';
 import { Badge, Form } from 'react-bootstrap';
 import FacetGroup from 'src/repo/chemrepo/publicationSearch/FacetGroup';
 import RepoSearchFetcher from 'src/repo/fetchers/RepoSearchFetcher';
+import { MOLECULE_ARCHIVE_TYPE } from 'src/repo/chemrepo/publicationSearch/searchSeed';
+import { UserLabel } from 'src/components/UserLabels';
 
 const fetchAuthorSuggestions = (q) =>
   RepoSearchFetcher.fetchFacetValues('author', q, 20).then((res) => (res && res.result) || []);
@@ -22,15 +24,63 @@ const fetchReactionTypeSuggestions = (q) =>
 const fetchEmbargoSuggestions = (q) =>
   RepoSearchFetcher.fetchFacetValues('embargo', q, 20).then((res) => (res && res.result) || []);
 
+const fetchUserLabelSuggestions = (q) =>
+  RepoSearchFetcher.fetchFacetValues('user_label', q, 20).then((res) => (res && res.result) || []);
+
+// Labels are drawn as the same coloured chip the review page uses. Every
+// option here comes from the backend's public-only label query, so
+// access_level is always 2 (global) — a private label never reaches this page.
+const renderUserLabel = (opt) => (
+  <UserLabel
+    title={opt.label || String(opt.value)}
+    color={opt.color || '#428bca'}
+    access_level={2}
+  />
+);
+
+// Sample and Reaction are shown as their element_type; Molecule Archive is a
+// data type of its own (archive samples) and needs a readable label.
+const dataTypeLabel = (value) =>
+  value === MOLECULE_ARCHIVE_TYPE ? 'Molecule Archive' : String(value);
+
 const FacetPanel = ({
   facets, filters, schemeOnly, onToggleFilter, onSchemeOnlyChange, onClearAll,
 }) => {
+  // Expanded by default: the data type is the primary way into the result set.
+  const [elementCollapsed, setElementCollapsed] = useState(false);
   const schemeCount = facets.schemeOnly && facets.schemeOnly.count;
-  // Collapsed by default for a broad overview; starts expanded when an
-  // element filter (or scheme-only) is already active so it stays visible.
-  const [elementCollapsed, setElementCollapsed] = useState(
-    (filters.elementTypes || []).length === 0 && !schemeOnly
+  const dataTypeOptions = facets.elementTypes || [];
+  // Listed after Scheme-only so the Sample/Reaction choices stay together.
+  const archiveOption = dataTypeOptions.find(
+    (o) => o.value === MOLECULE_ARCHIVE_TYPE,
   );
+  const elementOptions = dataTypeOptions.filter((o) => o !== archiveOption);
+  const renderDataTypeOption = (opt) => {
+    const id = `repo-search-elementTypes-${opt.value}`;
+    const checked = (filters.elementTypes || []).includes(opt.value);
+    return (
+      <Form.Check
+        key={id}
+        type="checkbox"
+        id={id}
+        checked={checked}
+        onChange={() => onToggleFilter('elementTypes', opt.value)}
+        label={(
+          <span>
+            {dataTypeLabel(opt.value)}
+            {typeof opt.count === 'number' && (
+              <>
+                {' '}
+                <Badge bg="secondary" pill>
+                  {opt.count}
+                </Badge>
+              </>
+            )}
+          </span>
+        )}
+      />
+    );
+  };
   // Year list is small (<30 values) so we filter the already-loaded options
   // client-side instead of round-tripping to the server.
   const fetchYearSuggestions = (q) => {
@@ -63,11 +113,10 @@ const FacetPanel = ({
               className={`fa fa-caret-${elementCollapsed ? 'right' : 'down'} repo-search-facet-caret`}
               aria-hidden="true"
             />
-            <span className="repo-search-facet-title">Element</span>
+            <span className="repo-search-facet-title">Data type</span>
           </button>
           {(filters.elementTypes || []).map((val) => {
-            const opt = (facets.elementTypes || []).find((o) => o.value === val);
-            const label = (opt && opt.label) || String(val);
+            const label = dataTypeLabel(val);
             return (
               <span key={val} className="repo-search-facet-chip">
                 <span className="repo-search-facet-chip-label">{label}</span>
@@ -98,32 +147,7 @@ const FacetPanel = ({
         </div>
         {!elementCollapsed && (
           <>
-            {(facets.elementTypes || []).map((opt) => {
-              const id = `repo-search-elementTypes-${opt.value}`;
-              const checked = (filters.elementTypes || []).includes(opt.value);
-              return (
-                <Form.Check
-                  key={id}
-                  type="checkbox"
-                  id={id}
-                  checked={checked}
-                  onChange={() => onToggleFilter('elementTypes', opt.value)}
-                  label={(
-                    <span>
-                      {opt.label || String(opt.value)}
-                      {typeof opt.count === 'number' && (
-                        <>
-                          {' '}
-                          <Badge bg="secondary" pill>
-                            {opt.count}
-                          </Badge>
-                        </>
-                      )}
-                    </span>
-                  )}
-                />
-              );
-            })}
+            {elementOptions.map(renderDataTypeOption)}
             <Form.Check
               type="checkbox"
               id="repo-search-scheme-only"
@@ -143,9 +167,22 @@ const FacetPanel = ({
                 </span>
               )}
             />
+            {archiveOption && renderDataTypeOption(archiveOption)}
           </>
         )}
       </div>
+      {/* Next to Data type and open like it: embargo bundles are the other
+          main way into the result set. */}
+      <FacetGroup
+        title="Embargoes"
+        groupKey="embargoes"
+        options={facets.embargoes || []}
+        selected={filters.embargoes || []}
+        onToggle={onToggleFilter}
+        fetchSuggestions={fetchEmbargoSuggestions}
+        searchPlaceholder="Search embargo by name…"
+        defaultExpanded
+      />
       <FacetGroup
         title="Year"
         groupKey="years"
@@ -201,13 +238,14 @@ const FacetPanel = ({
         searchPlaceholder="Search institution by name…"
       />
       <FacetGroup
-        title="Embargoes"
-        groupKey="embargoes"
-        options={facets.embargoes || []}
-        selected={filters.embargoes || []}
+        title="Labels"
+        groupKey="userLabels"
+        options={facets.userLabels || []}
+        selected={filters.userLabels || []}
         onToggle={onToggleFilter}
-        fetchSuggestions={fetchEmbargoSuggestions}
-        searchPlaceholder="Search embargo by name…"
+        fetchSuggestions={fetchUserLabelSuggestions}
+        renderOptionLabel={renderUserLabel}
+        searchPlaceholder="Search label by name…"
       />
     </div>
   );
@@ -223,6 +261,7 @@ FacetPanel.propTypes = {
     ontologies: PropTypes.array,
     reactionTypes: PropTypes.array,
     embargoes: PropTypes.array,
+    userLabels: PropTypes.array,
     schemeOnly: PropTypes.shape({ count: PropTypes.number }),
   }).isRequired,
   filters: PropTypes.shape({
@@ -234,6 +273,7 @@ FacetPanel.propTypes = {
     ontologies: PropTypes.array,
     reactionTypes: PropTypes.array,
     embargoes: PropTypes.array,
+    userLabels: PropTypes.array,
   }).isRequired,
   schemeOnly: PropTypes.bool,
   onToggleFilter: PropTypes.func.isRequired,

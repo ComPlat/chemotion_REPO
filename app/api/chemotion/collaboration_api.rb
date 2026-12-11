@@ -271,6 +271,37 @@ module Chemotion
         end
       end
 
+      # The affiliations and ORCID iD a new submission takes from each author's profile
+      # (Repo::Submission#create_publication_tag), labelled the same way, so the Authors &
+      # Reviewers modal can bring a submission's author or contributor back in line with it.
+      # A reviewer, who edits other people's submissions, is answered for anyone. Anyone else only
+      # for their own profile and those of their collaborators; any other id is left out, as one
+      # that is not a Person or Collaborator is.
+      namespace :load_affiliations do
+        desc 'current affiliations and ORCID iD of authors, from their profiles'
+        params do
+          requires :ids, type: [Integer]
+        end
+        post do
+          ids = params[:ids]
+          unless User.reviewer_ids.include?(current_user.id)
+            mine = UsersCollaborator.where(user_id: current_user.id, collaborator_id: ids).pluck(:collaborator_id)
+            ids &= mine << current_user.id
+          end
+          users = User.where(type: %w[Person Collaborator], id: ids)
+          affiliations = users.map do |user|
+            {
+              id: user.id,
+              orcid: user.orcid,
+              affiliations: user.current_affiliations.map do |aff|
+                { id: aff.id, label: aff.output_full, ror_id: aff.ror_id }
+              end,
+            }
+          end
+          { affiliations: affiliations }
+        end
+      end
+
       namespace :create do
         get_name_abbr = Proc.new do |first_name, last_name, cnt|
           name_abbr = "#{first_name.first.capitalize}#{last_name.first.capitalize}#{cnt}"

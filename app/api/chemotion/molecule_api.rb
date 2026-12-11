@@ -224,7 +224,10 @@ module Chemotion
       end
       get :names do
         id = params[:id]
-        new_name = params[:new_name]
+        # Scrub invalid UTF-8 bytes so `present?` and the downstream `split(';')`
+        # in create_molecule_name_by_user don't raise ArgumentError on malformed
+        # input. No-op for well-formed names.
+        new_name = params[:new_name]&.scrub
 
         mol = Molecule.find_by(id: id)
         return [] if mol.blank?

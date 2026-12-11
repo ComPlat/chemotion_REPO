@@ -4,11 +4,13 @@ import PublicStore from 'src/repo/stores/PublicStore';
 import Quill2Viewer from 'src/repo/others/Quill2Viewer';
 import { DateFormatYMDLong } from 'src/repo/repoHome/RepoCommon';
 
-const FALLBACK_COVER = '/images/repo/news_cover.png';
-
-const coverUrl = (news) => {
-  if (news && news.cover_image) return `/newsroom/${news.cover_image}`;
-  return FALLBACK_COVER;
+const Cover = ({ news }) => {
+  if (!news || !news.cover_image) return null;
+  return (
+    <figure className="bbcr-cover">
+      <img src={`/newsroom/${news.cover_image}`} alt="" />
+    </figure>
+  );
 };
 
 const publishedDate = news => (
@@ -151,9 +153,7 @@ export default class RepoNewsReader extends Component {
                   </div>
                 </header>
 
-                <figure className="bbcr-cover">
-                  <img src={coverUrl(news)} alt="" />
-                </figure>
+                <Cover news={news} />
 
                 <div className="bbcr-body">
                   <ArticleBody article={news.article} />

@@ -6,6 +6,8 @@ require 'nokogiri'
 module MetadataJsonld
   extend ActiveSupport::Concern
 
+  REPO_URL = 'https://www.chemotion-repository.net'
+
   # Delegate to the shared JSON-LD service for common functionality
   def json_ld_service
     @json_ld_service ||= JsonLd::BaseJsonLdService.new
@@ -15,7 +17,7 @@ module MetadataJsonld
     return {} if state != 'completed'
 
     if element_type == 'Sample'
-      json_ld_sample_root
+      json_ld_sample_root(self, true, ext)
     elsif element_type == 'Reaction'
       json_ld_reaction(self, ext)
     elsif element_type == 'Container'
@@ -23,9 +25,9 @@ module MetadataJsonld
     end
   end
 
-  def json_ld_sample_root(pub = self, is_root = true)
+  def json_ld_sample_root(pub = self, is_root = true, ext = nil)
     json = json_ld_study(pub, is_root)
-    json['about'] = [json_ld_sample(pub, nil, is_root)]
+    json['about'] = [json_ld_sample(pub, ext, is_root)]
     json
   end
 
@@ -33,12 +35,13 @@ module MetadataJsonld
     json = {}
     json['@context'] = json_ld_service.json_ld_context if is_root == true
     json['@type'] = 'Study'
-    json['@id'] = "https://doi.org/#{doi.full_doi}"
+    json['@id'] = json_ld_doi_url(pub)
     json['dct:conformsTo'] = json_ld_service.bioschemas_study_conformance
+    json['identifier'] = json_ld_doi_identifier(pub)
     json['name'] = pub.element.respond_to?(:short_label) ? pub.element.short_label : nil
     json['description'] = json_ld_service.json_ld_description_from_quill(pub.element.description)
     json['keywords'] = json_ld_service.generate_keywords(pub) if is_root == true
-    json['license'] = pub.rights_data
+    json['license'] = json_ld_license(pub)
     json['url'] = "https://www.chemotion-repository.net/inchikey/#{pub.doi.suffix}"
     json['publisher'] = json_ld_service.publisher_info
     json['dateCreated'] = json_ld_service.iso_timestamp(pub.element&.created_at)
@@ -48,6 +51,7 @@ module MetadataJsonld
     json['contributor'] = json_ld_service.json_ld_contributor_from_taggable_data(pub.taggable_data&.dig("contributors"))
     json['citation'] = json_ld_service.citations(pub.element.literatures, pub.element.id)
     json['includedInDataCatalog'] = json_ld_service.data_catalog_info(pub) if is_root == true
+    json['distribution'] = json_ld_tree_distribution(pub).presence if is_root == true
     json.compact
   end
 
@@ -91,9 +95,9 @@ module MetadataJsonld
     # metadata_xml
     json = {}
     json['@type'] = 'ChemicalSubstance'
-    json['@id'] = pub.doi.full_doi
+    json['@id'] = "#{json_ld_doi_url(pub)}#substance"
     json['dct:conformsTo'] = json_ld_service.conformance_declarations('ChemicalSubstance')
-    json['identifier'] = "CRS-#{pub.id}"
+    json['identifier'] = [json_ld_doi_identifier(pub), "CRS-#{pub.id}"]
     json['url'] = "https://www.chemotion-repository.net/inchikey/#{pub.doi.suffix}"
     json['name'] = pub.element.molecule_name&.name
     json['alternateName'] = pub.element.molecule.inchistring
@@ -110,8 +114,10 @@ module MetadataJsonld
     #JSON.pretty_generate(json_object)
 
     if ext == 'LLM'
-      reaction = element_type == 'Reaction' ? element : nil
-      json = Metadata::Jsonldllm.sample_ext(json, pub&.element, reaction)
+      # From the tree, so a sample's own DOI gives the role it has under its reaction too.
+      parent = pub.parent
+      reaction = parent&.element_type == 'Reaction' ? parent.element : nil
+      json = JsonLd::LlmExtension.sample_ext(json, pub&.element, reaction)
     end
 
     json
@@ -123,9 +129,9 @@ module MetadataJsonld
     json = {}
     json['@context'] = json_ld_service.json_ld_context if is_root == true
     json['@type'] = 'Study'
-    json['@id'] = pub.doi.full_doi
+    json['@id'] = json_ld_doi_url(pub)
     json['dct:conformsTo'] = json_ld_service.bioschemas_study_conformance
-    json['identifier'] = "CRR-#{pub.id}"
+    json['identifier'] = [json_ld_doi_identifier(pub), "CRR-#{pub.id}"]
     json['url'] = "https://www.chemotion-repository.net/inchikey/#{pub.doi.suffix}"
     json['additionalType'] = 'Reaction'
     json['name'] = pub.element.rinchi_short_key
@@ -133,7 +139,8 @@ module MetadataJsonld
     json['author'] = json['creator']
 
     json['description'] = json_ld_service.json_ld_description_from_quill(pub.element.description)
-    json['license'] = pub.rights_data
+    license = json_ld_license(pub)
+    json['license'] = license if license
     json['dateCreated'] = json_ld_service.iso_timestamp(pub.element&.created_at || pub.created_at)
     json['dateModified'] = json_ld_service.iso_timestamp(pub.published_at || pub.updated_at)
     json['datePublished'] = json_ld_service.iso_timestamp(pub.published_at)
@@ -142,9 +149,11 @@ module MetadataJsonld
     json['keywords'] = reaction_keywords
     json['citation'] = json_ld_service.citations(pub.element.literatures, pub.element.id)
     json['subjectOf'] = json_ld_reaction_has_part(pub, ext, is_root) if is_root == true
+    distribution = json_ld_tree_distribution(pub).presence if is_root == true
+    json['distribution'] = distribution if distribution
 
     if ext == 'LLM'
-      json = Metadata::Jsonldllm.reaction_ext(json, element)
+      json = JsonLd::LlmExtension.reaction_ext(json, element)
     end
     json
   end
@@ -175,7 +184,7 @@ module MetadataJsonld
       root.element&.samples&.each do |sample|
         next if sample.publication.present? || !sample.collections&.pluck(:id).include?(Collection.public_collection&.id)
 
-        json.push(Metadata::Jsonldllm.all_samples(root.element, sample))
+        json.push(JsonLd::LlmExtension.all_samples(root.element, sample))
       end
     end
 
@@ -206,12 +215,12 @@ module MetadataJsonld
     json = {}
     json['@context'] = json_ld_service.json_ld_context if root == true
     json['@type'] = 'Dataset'
-    json['@id'] = pub.doi.full_doi
-    json['identifier'] = "CRD-#{pub.id}"
+    json['@id'] = json_ld_doi_url(pub)
+    json['identifier'] = [json_ld_doi_identifier(pub), "CRD-#{pub.id}"]
     json['url'] = "https://www.chemotion-repository.net/inchikey/#{pub.doi.suffix}"
     json['dct:conformsTo'] = json_ld_service.conformance_declarations('Dataset')
     json['publisher'] = json_ld_service.publisher_info
-    json['license'] = pub.rights_data
+    json['license'] = json_ld_license(pub)
     json['name'] = (pub.element.extended_metadata['kind'] || '').split(' | ')&.last if pub&.element&.extended_metadata.present?
     measureInfo = json_ld_service.json_ld_measurement_technique(pub.element.extended_metadata) if pub&.element&.extended_metadata.present?
     variable_measured = json_ld_variable_measured(pub)
@@ -223,6 +232,7 @@ module MetadataJsonld
     json['dateCreated'] = json_ld_service.iso_timestamp(pub.element&.created_at || pub.created_at)
     json['dateModified'] = json_ld_service.iso_timestamp(pub.published_at || pub.updated_at)
     json['datePublished'] = json_ld_service.iso_timestamp(pub.published_at)
+    json['distribution'] = json_ld_distribution(pub).presence
     if root == true
       json['includedInDataCatalog'] = json_ld_service.data_catalog_info(pub)
       json['isPartOf'] = is_part_of(pub)
@@ -247,6 +257,71 @@ module MetadataJsonld
     ]
   end
 
+  def json_ld_doi_url(pub = self)
+    json_ld_service.doi_url(pub.doi.full_doi)
+  end
+
+  def json_ld_doi_identifier(pub = self)
+    {
+      '@type' => 'PropertyValue',
+      'propertyID' => 'https://registry.identifiers.org/registry/doi',
+      'value' => "doi:#{pub.doi.full_doi}",
+      'url' => json_ld_doi_url(pub),
+    }
+  end
+
+  # schema.org wants the licence as a URL; rights_data is DataCite-shaped.
+  def json_ld_license(pub = self)
+    pub.rights_data[:rightsURI].presence
+  end
+
+  # Marcel cannot tell JCAMP-DX from binary data; its extension can.
+  JCAMP_EXTENSIONS = %w[.jdx .dx .jcamp].freeze
+
+  # One DataDownload per file in the analysis' datasets, pointing at the public
+  # download endpoint, which serves files of completed publications only.
+  def json_ld_distribution(pub = self, base_url: REPO_URL)
+    return [] unless pub.element.is_a?(Container)
+
+    json_ld_data_downloads(pub.element.children.select(:id), base_url)
+  end
+
+  # A sample or a reaction holds no files itself: they are in the analyses
+  # published with it, anywhere below it in the publication tree. Listing them
+  # on the root lets harvesters such as F-UJI find the data a DOI describes.
+  def json_ld_tree_distribution(pub = self, base_url: REPO_URL)
+    analysis_ids = pub.descendants.where(element_type: 'Container', state: Publication::STATE_COMPLETED)
+                      .select(:element_id)
+    # Through Container, so a deleted analysis drops out with its datasets.
+    analyses = Container.where(id: analysis_ids).select(:id)
+    json_ld_data_downloads(Container.where(parent_id: analyses).select(:id), base_url)
+  end
+
+  # The files of an analysis, or of every analysis a sample or reaction holds.
+  def json_ld_files(pub = self, base_url: REPO_URL)
+    return json_ld_distribution(pub, base_url: base_url) if pub.element.is_a?(Container)
+
+    json_ld_tree_distribution(pub, base_url: base_url)
+  end
+
+  def json_ld_data_downloads(dataset_ids, base_url)
+    Attachment.where(attachable_type: 'Container', attachable_id: dataset_ids).order(:id).map do |att|
+      {
+        '@type' => 'DataDownload',
+        'name' => att.filename,
+        'contentUrl' => "#{base_url}/api/v1/public/download/attachment?id=#{att.id}",
+        'encodingFormat' => json_ld_encoding_format(att),
+        'contentSize' => att.filesize&.to_s,
+      }.compact
+    end
+  end
+
+  def json_ld_encoding_format(att)
+    return 'chemical/x-jcamp-dx' if JCAMP_EXTENSIONS.include?(File.extname(att.filename.to_s).downcase)
+
+    att.content_type.presence
+  end
+
   def is_part_of(pub = self)
 
     json = {}
@@ -257,69 +332,8 @@ module MetadataJsonld
     json
   end
 
-  # def get_val(field)
-  #   return '' if field.blank?
-  #   case field['type']
-  #   when Labimotion::FieldType::SYSTEM_DEFINED
-  #     unit = Labimotion::Units::FIELDS.find { |o| o[:field] == field['option_layers'] }&.fetch(:units, []).find { |u| u[:key] == field['value_system'] }&.fetch(:label, '')
-  #     "#{field['value']} #{unit}"
-  #   when Labimotion::FieldType::TEXT, Labimotion::FieldType::INTEGER, Labimotion::FieldType::SELECT, Labimotion::FieldType::INTEGER
-  #     field['value']
-  #   else
-  #     ''
-  #   end
-  # end
-
-  # def get_ols_short_form(field, klass, key)
-  #   short_form = field.fetch('ontology', {}).fetch('short_form', '')
-  #   return short_form if short_form.present?
-
-  #   klass_prop = klass['properties_release']
-  #   klass_layer = klass_prop['layers'][key]
-  #   klass_field = klass_layer && klass_layer['fields']&.find { |f| f['field'] == field['field'] }
-  #   return klass_field && klass_field['ontology']&.fetch('short_form', '')
-  # end
-
   def json_ld_variable_measured(pub = self)
-    arr = []
-    analysis = pub.element
-    containers = Container.where(parent_id: analysis.id, container_type: 'dataset')
-    containers.each do |container|
-      ds = container.dataset
-      ols_id = ds&.dataset_klass&.ols_term_id
-      next if ds.nil? || ols_id.nil?
-      # mcon = Rails.configuration.try(:m)&.dataset&.find { |ss| ss[:ols_term] == ols_id }
-      # con_layers = mcon[:layers].pluck(:identifier) if mcon.present?
-      # next if mcon.nil? || con_layers.nil?
-
-      klass = Labimotion::DatasetKlass.find_by(ols_term_id: ols_id)
-
-      layers = ds&.properties&.fetch('layers', nil)
-      sorted_layer_keys = layers&.sort_by { |_key, layer| layer['position'] || 0 }&.map(&:first) || []
-      sorted_layer_keys.each do |key|
-        # next unless con_layers&.include?(key)
-        # mcon_fields = mcon[:layers].find { |ss| ss[:identifier] == key }&.fetch(:fields, [])&.map { |field| field[:identifier] }
-        # next if mcon_fields.nil?
-
-        fields = ds&.properties&.dig('layers', key, 'fields') || []
-        sorted_fields = fields.sort_by { |field| field['position'] || 0 }
-        sorted_fields.each do |field|
-          # next unless mcon_fields&.include?(field['field'])
-          # short_form = field.fetch('ontology', {}).fetch('short_form', '')
-          short_form = json_ld_service.get_ols_short_form(field, klass, key)
-          val = json_ld_service.get_val(field)
-          next if field['value'].blank? || short_form.blank? || val.blank?
-
-          json = {}
-          json['@type'] = 'PropertyValue'
-          json['name'] = field["label"]
-          json['propertyID'] = short_form if short_form.present?
-          json['value'] = val
-          arr.push(json) unless json.empty?
-        end
-      end
-    end
-    arr
+    json_ld_service.json_ld_variable_measured(pub)
   end
 
   def json_ld_measurement_technique(pub = self)
@@ -352,13 +366,5 @@ module MetadataJsonld
 
   def json_ld_moelcule_entity(element)
     json_ld_service.json_ld_molecular_entity(element.molecule, name: element.molecule_name&.name)
-  end
-
-  def ols_load_term_info(schema, term_id)
-    json_ld_service.ols_load_term_info(schema, term_id)
-  end
-
-  def ols_cache(method, identifier, data = nil, expires_in = 7.days)
-    json_ld_service.ols_cache(method, identifier, data, expires_in)
   end
 end

@@ -1,0 +1,357 @@
+{
+  "@context": "https://www.chemotion-repository.net/api/v1/public/chemdcat_context",
+  "@type": "ReactionMonitoringDataset",
+  "id": "doi:10.14272/reaction/CRR-56408",
+  "other_identifier": [
+    {
+      "@type": "Identifier",
+      "notation": "https://www.chemotion-repository.net/inchikey/CRR-56408"
+    }
+  ],
+  "title": [
+    "Dataset for Chemotion Repository synthesis CRR-56408"
+  ],
+  "description": [
+    "Synthesis of 1-diphenylphosphoryl-2-fluorobenzene via lithiation, phosphination, and oxidation."
+  ],
+  "theme": [
+    {
+      "@type": "Concept",
+      "preferred_label": [
+        "Science and technology"
+      ]
+    }
+  ],
+  "is_about_activity": [
+    {
+      "@type": "ChemicalReaction",
+      "id": "https://www.chemotion-repository.net/pid/56408",
+      "title": [
+        "Chemotion Repository synthesis CRR-56408"
+      ],
+      "description": [
+        "Synthesis of 1-diphenylphosphoryl-2-fluorobenzene via lithiation, phosphination, and oxidation."
+      ],
+      "rdf_type": {
+        "id": "RXNO:0000329",
+        "title": "planned synthesis"
+      },
+      "has_qualitative_attribute": [
+        {
+          "@type": "QualitativeAttribute",
+          "rdf_type": {
+            "id": "IAO:0020000",
+            "title": "identifier"
+          },
+          "title": "RInChI",
+          "value": "1.00.1S/C12H10ClP/c13-14(11-7-3-1-4-8-11)12-9-5-2-6-10-12/h1-10H!C6H4BrF/c7-5-3-1-2-4-6(5)8/h1-4H<>C18H14FOP/c19-17-13-7-8-14-18(17)21(20,15-9-3-1-4-10-15)16-11-5-2-6-12-16/h1-14H/d+"
+        },
+        {
+          "@type": "QualitativeAttribute",
+          "rdf_type": {
+            "id": "IAO:0020000",
+            "title": "identifier"
+          },
+          "title": "Short-RInChIKey",
+          "value": "SA-FUHFF-SCESBIRHVX-MTSVGCFANK-IWBUMUHRPY-NUHFF-NUHFF-NUHFF-ZZZ"
+        },
+        {
+          "@type": "QualitativeAttribute",
+          "rdf_type": {
+            "id": "SIO:001326",
+            "title": "status descriptor"
+          },
+          "title": "Status",
+          "value": "Successful",
+          "description": "The status of the reaction"
+        }
+      ],
+      "used_starting_material": [
+        {
+          "@type": "StartingMaterial",
+          "id": "https://www.chemotion-repository.net/pid/56408#StartMat-1",
+          "title": "StartMat-1: 1-bromo-2-fluorobenzene",
+          "rdf_type": {
+            "id": "CHEBI:59999",
+            "title": "chemical substance"
+          },
+          "has_amount": [
+            {
+              "@type": "AmountOfSubstance",
+              "title": "Amount [mmol]",
+              "has_quantity_type": "http://qudt.org/vocab/quantitykind/AmountOfSubstance",
+              "unit": "https://qudt.org/vocab/unit/MilliMOL",
+              "value": 9.862
+            }
+          ],
+          "has_mass": [
+            {
+              "@type": "Mass",
+              "title": "Mass [mg]",
+              "has_quantity_type": "http://qudt.org/vocab/quantitykind/Mass",
+              "unit": "https://qudt.org/vocab/unit/MilliGM",
+              "value": 1761.1
+            }
+          ],
+          "has_density": [
+            {
+              "@type": "Density",
+              "title": "Density [g/mL]",
+              "has_quantity_type": "http://qudt.org/vocab/quantitykind/Density",
+              "unit": "https://qudt.org/vocab/unit/GM-PER-MilliL",
+              "value": 1.601
+            }
+          ],
+          "has_molar_equivalent": [
+            {
+              "@type": "MolarEquivalent",
+              "title": "Molar Equivalent",
+              "has_quantity_type": "http://qudt.org/vocab/quantitykind/Dimensionless",
+              "unit": "https://qudt.org/vocab/unit/UNITLESS",
+              "value": 1.085
+            }
+          ],
+          "composed_of": [
+            {
+              "@type": "ChemicalEntity",
+              "id": "https://www.chemotion-repository.net/pid/56408#StartMat-1_EvaluatedCompound",
+              "description": "compound assigned to https://www.chemotion-repository.net/pid/56408#StartMat-1",
+              "inchikey": [
+                {
+                  "@type": "InChIKey",
+                  "value": "QTBSBXVTEAMEQO-UHFFFAOYSA-N",
+                  "description": "assigned InChiKey"
+                }
+              ],
+              "smiles": [
+                {
+                  "@type": "SMILES",
+                  "value": "Brc1ccccc1F",
+                  "description": "assigned SMILES"
+                }
+              ],
+              "molecular_formula": [
+                {
+                  "@type": "MolecularFormula",
+                  "value": "C6H4BrF",
+                  "description": "assigned molecular formula"
+                }
+              ],
+              "iupac_name": [
+                {
+                  "@type": "IUPACName",
+                  "value": "1-bromo-2-fluorobenzene",
+                  "description": "Chemotion IUPAC name"
+                }
+              ],
+              "has_molar_mass": [
+                {
+                  "@type": "MolarMass",
+                  "has_quantity_type": "http://qudt.org/vocab/quantitykind/MolarMass",
+                  "unit": "https://qudt.org/vocab/unit/GM-PER-MOL",
+                  "value": 174.999,
+                  "description": "Molar mass as specified in the Chemotion repository."
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "used_reactant": [
+        {
+          "@type": "Reagent",
+          "id": "https://www.chemotion-repository.net/pid/56408#Reactant-1",
+          "title": "Reactant-1: n-BuLi",
+          "rdf_type": {
+            "id": "CHEBI:59999",
+            "title": "chemical substance"
+          },
+          "has_concentration": [
+            {
+              "@type": "Concentration",
+              "title": "Molarity [M]",
+              "has_quantity_type": "http://qudt.org/vocab/quantitykind/AmountOfSubstanceConcentration",
+              "unit": "https://qudt.org/vocab/unit/MOL-PER-L",
+              "value": 2.5
+            }
+          ],
+          "has_amount": [
+            {
+              "@type": "AmountOfSubstance",
+              "title": "Amount [mmol]",
+              "has_quantity_type": "http://qudt.org/vocab/quantitykind/AmountOfSubstance",
+              "unit": "https://qudt.org/vocab/unit/MilliMOL",
+              "value": 10.75
+            }
+          ],
+          "has_molar_equivalent": [
+            {
+              "@type": "MolarEquivalent",
+              "title": "Molar Equivalent",
+              "has_quantity_type": "http://qudt.org/vocab/quantitykind/Dimensionless",
+              "unit": "https://qudt.org/vocab/unit/UNITLESS",
+              "value": 1.183
+            }
+          ],
+          "composed_of": [
+            {
+              "@type": "ChemicalEntity",
+              "id": "https://www.chemotion-repository.net/pid/56408#Reactant-1_EvaluatedCompound",
+              "description": "compound assigned to https://www.chemotion-repository.net/pid/56408#Reactant-1",
+              "iupac_name": [
+                {
+                  "@type": "IUPACName",
+                  "value": "butyllithium",
+                  "description": "Chemotion IUPAC name"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "used_solvent": [
+        {
+          "@type": "DissolvingSubstance",
+          "id": "https://www.chemotion-repository.net/pid/56408#Solvent-1",
+          "title": "Solvent-1: THF",
+          "rdf_type": {
+            "id": "CHEBI:59999",
+            "title": "chemical substance"
+          },
+          "has_volume": [
+            {
+              "@type": "Volume",
+              "title": "Volume [mL]",
+              "has_quantity_type": "http://qudt.org/vocab/quantitykind/Volume",
+              "unit": "https://qudt.org/vocab/unit/MilliL",
+              "value": 24.0
+            }
+          ],
+          "composed_of": [
+            {
+              "@type": "ChemicalEntity",
+              "id": "https://www.chemotion-repository.net/pid/56408#Solvent-1_EvaluatedCompound",
+              "description": "compound assigned to https://www.chemotion-repository.net/pid/56408#Solvent-1",
+              "iupac_name": [
+                {
+                  "@type": "IUPACName",
+                  "value": "oxolane",
+                  "description": "Chemotion IUPAC name"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "generated_product": [
+        {
+          "@type": "ChemicalProduct",
+          "id": "https://www.chemotion-repository.net/pid/56408#Product-1",
+          "title": "Product-1: 1-diphenylphosphoryl-2-fluorobenzene",
+          "rdf_type": {
+            "id": "CHEBI:59999",
+            "title": "chemical substance"
+          },
+          "has_amount": [
+            {
+              "@type": "AmountOfSubstance",
+              "title": "Amount [mmol]",
+              "has_quantity_type": "http://qudt.org/vocab/quantitykind/AmountOfSubstance",
+              "unit": "https://qudt.org/vocab/unit/MilliMOL",
+              "value": 7.779
+            }
+          ],
+          "has_mass": [
+            {
+              "@type": "Mass",
+              "title": "Mass [mg]",
+              "has_quantity_type": "http://qudt.org/vocab/quantitykind/Mass",
+              "unit": "https://qudt.org/vocab/unit/MilliGM",
+              "value": 2328.0
+            }
+          ],
+          "composed_of": [
+            {
+              "@type": "ChemicalEntity",
+              "id": "https://www.chemotion-repository.net/pid/56408#Product-1_EvaluatedCompound",
+              "description": "compound assigned to https://www.chemotion-repository.net/pid/56408#Product-1",
+              "molecular_formula": [
+                {
+                  "@type": "MolecularFormula",
+                  "value": "C18H14FOP",
+                  "description": "assigned molecular formula"
+                }
+              ],
+              "iupac_name": [
+                {
+                  "@type": "IUPACName",
+                  "value": "1-diphenylphosphoryl-2-fluorobenzene",
+                  "description": "Chemotion IUPAC name"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "has_yield": [
+        {
+          "@type": "Yield",
+          "type": {
+            "id": "VOC4CAT:0005005",
+            "title": "yield"
+          },
+          "has_quantity_type": "http://qudt.org/vocab/quantitykind/Dimensionless",
+          "unit": "https://qudt.org/vocab/unit/PERCENT",
+          "value": 86,
+          "title": "Yield [%]"
+        }
+      ],
+      "has_duration": "PT22H"
+    }
+  ],
+  "was_generated_by": [
+    {
+      "@type": "ReactionMonitoring",
+      "id": "doi:10.14272/reaction/CRR-56408#Monitoring",
+      "title": [
+        "Reaction monitoring for CRR-56408"
+      ],
+      "description": [
+        "Synthesis recording captured in the Chemotion ELN"
+      ],
+      "evaluated_activity": [
+        {
+          "id": "https://www.chemotion-repository.net/pid/56408",
+          "title": [
+            "Chemotion Repository synthesis CRR-56408"
+          ]
+        }
+      ]
+    }
+  ],
+  "creator": [
+    {
+      "@type": "Agent",
+      "name": [
+        "Ada Lovelace"
+      ]
+    }
+  ],
+  "publisher": {
+    "@type": "Agent",
+    "name": [
+      "chemotion-repository"
+    ]
+  },
+  "dataset_distribution": [
+    {
+      "@type": "Distribution",
+      "access_URL": "https://www.chemotion-repository.net/inchikey/CRR-56408",
+      "licence": {
+        "@type": "LicenseDocument",
+        "id": "http://creativecommons.org/licenses/by-sa/4.0/",
+        "title": "Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)"
+      }
+    }
+  ]
+}

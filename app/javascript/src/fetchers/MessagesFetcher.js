@@ -1,5 +1,12 @@
 import 'whatwg-fetch';
 
+// An expired session is answered with 401 and an `{ error }` body. That still
+// parses as JSON, so it would reach callers, which read `result.messages`
+// unguarded; give them the same empty list as a failed request instead.
+// `failed` tells it from a real empty list.
+const emptyMessages = () => ({ messages: [], failed: true });
+const messagesJson = (response) => (response.ok ? response.json() : emptyMessages());
+
 export default class MessagesFetcher {
   static configuration() {
     return fetch('/api/v1/messages/config.json', {
@@ -12,18 +19,18 @@ export default class MessagesFetcher {
   static fetchMessages(isAck) {
     return fetch(`/api/v1/messages/list.json?is_ack=${isAck}`, {
       credentials: 'same-origin'
-    }).then((response) => response.json()).then((json) => json).catch((errorMessage) => {
+    }).then(messagesJson).catch((errorMessage) => {
       console.log(errorMessage);
-      return { messages: [] };
+      return emptyMessages();
     });
   }
 
   static fetchSpectraMessages(isAck) {
     return fetch(`/api/v1/messages/spectra.json?is_ack=${isAck}`, {
       credentials: 'same-origin'
-    }).then((response) => response.json()).then((json) => json).catch((errorMessage) => {
+    }).then(messagesJson).catch((errorMessage) => {
       console.log(errorMessage);
-      return { messages: [] };
+      return emptyMessages();
     });
   }
 

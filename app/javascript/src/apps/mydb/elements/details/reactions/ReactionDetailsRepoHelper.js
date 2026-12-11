@@ -6,7 +6,14 @@ import LoadingActions from 'src/stores/alt/actions/LoadingActions';
 import RepositoryActions from 'src/repo/actions/RepositoryActions';
 import FundingReferences from 'src/repo/chemrepo/funding/FundingReferences';
 import { permitOn } from 'src/components/common/uis';
-import { validateMolecule } from 'src/repo/chemrepo/PublishCommon';
+import { reactionReviewValidates } from 'src/repo/chemrepo/PublishCommon';
+
+// ReactionDetails re-renders only on a new reaction object; a plain spread would drop its methods.
+const withValidates = (reaction, validates) => Object.assign(
+  Object.create(Object.getPrototypeOf(reaction)),
+  reaction,
+  { validates }
+);
 
 /**
  * Helper class for Chemotion Repository related functions in ReactionDetails
@@ -102,8 +109,7 @@ class ReactionDetailsRepoHelper {
    */
   static handleResetValidation(context) {
     const { reaction } = context.state;
-    reaction.validates = [];
-    context.setState({ reaction });
+    context.setState({ reaction: withValidates(reaction, []) });
   }
 
   /**
@@ -122,7 +128,12 @@ class ReactionDetailsRepoHelper {
   static unseal(context) {
     const { reaction } = context.state;
     reaction.sealed = false;
-    context.setState({ reaction });
+    // reaction is mutated in place, so bump the version counter to make
+    // shouldComponentUpdate see a state change and re-render (unlock the UI).
+    context.setState({
+      reaction,
+      reactionSvgVersion: (context.state.reactionSvgVersion || 0) + 1,
+    });
   }
 
   /**
@@ -140,47 +151,11 @@ class ReactionDetailsRepoHelper {
    * @param {Object} element - The element to validate
    */
   static handleValidation(context, element) {
-    const validates = [];
     const reaction = element;
-    const schemeOnly = (reaction && reaction.publication && reaction.publication.taggable_data &&
-    reaction.publication.taggable_data.scheme_only === true) || false;
-
-    if ((reaction.rxno || '') === '' && schemeOnly === false) {
-      validates.push({ name: 'reaction_type', value: false, message: 'Reaction Type is missing.' });
-    }
-
-    if (schemeOnly === false) {
-      let hasAnalyses = (reaction.container.children.filter(c => c.container_type === 'analyses')[0].children.length > 0);
-      const startingMaterisls = (reaction.starting_materials || []);
-      if (startingMaterisls.length < 1) {
-        validates.push({ name: 'start_material', value: false, message: 'Start material is missing' });
-      }
-      startingMaterisls.forEach((st) => {
-        if (!st.amount || !st.amount.value) {
-          validates.push({ name: 'starting_materials-amount', value: false, message: `${st.molecule_iupac_name}: amount is 0` });
-        }
-      });
-      const products = (reaction.products || []);
-      if (products.length < 1) {
-        validates.push({ name: 'product', value: false, message: 'Product is missing' });
-      }
-      products.forEach((pt) => {
-        if (pt.analysisArray().length > 0) {
-          hasAnalyses = true;
-        }
-        const validatePt = validateMolecule(pt);
-        if (validatePt.length > 0) {
-          validates.push(...validatePt);
-        }
-      });
-      if (!hasAnalyses) {
-        validates.push({ name: 'analyses', value: false, message: 'Analyses data is missing.' });
-      }
-    }
+    const validates = reactionReviewValidates(reaction);
 
     if (validates.length > 0) {
-      const updatedReaction = { ...reaction, validates };
-      context.setState({ reaction: updatedReaction });
+      context.setState({ reaction: withValidates(reaction, validates) });
     } else {
       LoadingActions.start();
       RepositoryActions.reviewPublish(element);

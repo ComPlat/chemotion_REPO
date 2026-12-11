@@ -65,6 +65,9 @@
 /config/scifinder_n.yml
 /config/stt.yml
 /config/radar.yml
+/config/compound_open_data.yml
+/config/external_services.yml
+/config/secrets.yml
 
 # test env
 /db/structure.sql

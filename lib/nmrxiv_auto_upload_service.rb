@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Service to automatically upload publication data to NMRXiv when publication state changes to 'completed'
+# Service to automatically upload publication data to nmrXiv when publication state changes to 'completed'
 class NmrxivAutoUploadService
   def initialize(publication_id)
     @publication_id = publication_id
@@ -22,22 +22,29 @@ class NmrxivAutoUploadService
       return
     end
 
-    # Check if NMRXiv service is enabled in configuration
-    unless ExternalServicesConfig.nmrxiv_enabled?
-      nmrxiv_logger.info("[SERVICE_SKIP] NMRXiv service not enabled - Publication: #{publication.id}")
+    # Publication#trigger_nmrxiv_upload does not queue a scheme-only one; this catches a job
+    # queued before that check.
+    if publication.scheme_only
+      nmrxiv_logger.info("[SERVICE_SKIP] Scheme-only publication - ID: #{publication.id}")
       return
     end
 
-    nmrxiv_logger.debug("[CONFIG_CHECK] NMRXiv service enabled - Publication: #{publication.id}")
+    # Check if nmrXiv service is enabled in configuration
+    unless ExternalServicesConfig.nmrxiv_enabled?
+      nmrxiv_logger.info("[SERVICE_SKIP] nmrXiv service not enabled - Publication: #{publication.id}")
+      return
+    end
 
-    # Check if user token exists for NMRXiv
+    nmrxiv_logger.debug("[CONFIG_CHECK] nmrXiv service enabled - Publication: #{publication.id}")
+
+    # Check if user token exists for nmrXiv
     token = ExternalToken.for_user(publication.published_by).for_provider('nmrxiv').first
     unless token && token.valid_token?
-      nmrxiv_logger.warn("[SERVICE_SKIP] No valid NMRXiv token found - Publication: #{publication.id}, User: #{publication.published_by}, Token exists: #{token.present?}, Token valid: #{token&.valid_token?}")
+      nmrxiv_logger.warn("[SERVICE_SKIP] No valid nmrXiv token found - Publication: #{publication.id}, User: #{publication.published_by}, Token exists: #{token.present?}, Token valid: #{token&.valid_token?}")
       return
     end
 
-    nmrxiv_logger.debug("[TOKEN_CHECK] Valid NMRXiv token found - Publication: #{publication.id}, Token: #{token.id}, Provider: #{token.provider}")
+    nmrxiv_logger.debug("[TOKEN_CHECK] Valid nmrXiv token found - Publication: #{publication.id}, Token: #{token.id}, Provider: #{token.provider}")
 
     # Check if the publication has NMR data
     has_nmr = has_nmr_data?(publication)
@@ -49,7 +56,7 @@ class NmrxivAutoUploadService
     nmrxiv_logger.info("[NMR_DATA_CHECK] Publication contains NMR data - ID: #{publication.id}, Type: #{publication.element_type}")
 
     begin
-      nmrxiv_logger.info("[UPLOAD_START] Starting upload to NMRXiv - Publication: #{publication.id}, Token provider: #{token.provider}")
+      nmrxiv_logger.info("[UPLOAD_START] Starting upload to nmrXiv - Publication: #{publication.id}, Token provider: #{token.provider}")
 
       send_repo_tracker_job(publication)
       upload_to_nmrxiv(publication, token)
@@ -58,12 +65,12 @@ class NmrxivAutoUploadService
     rescue => e
       nmrxiv_logger.error("[UPLOAD_ERROR] Upload failed - Publication: #{publication.id}, Token: #{token.id}, Error: #{e.message}")
       nmrxiv_logger.error(e.backtrace.join("\n"))
-      Rails.logger.error "Failed to auto-upload publication #{publication.id} to NMRXiv: #{e.message}"
+      Rails.logger.error "Failed to auto-upload publication #{publication.id} to nmrXiv: #{e.message}"
     end
   rescue => e
     nmrxiv_logger.error("[SERVICE_ERROR] Service error - Publication: #{@publication_id}, Error: #{e.message}")
     nmrxiv_logger.error(e.backtrace.join("\n"))
-    Rails.logger.error "Error in NMRXiv auto-upload service for publication #{@publication_id}: #{e.message}"
+    Rails.logger.error "Error in nmrXiv auto-upload service for publication #{@publication_id}: #{e.message}"
     Rails.logger.error e.backtrace.join("\n")
   end
 
@@ -211,7 +218,7 @@ class NmrxivAutoUploadService
   end
 
   def find_nmrxiv_users_for_publication(publication, token)
-    # Find users who have NMRXiv tokens and access to this publication
+    # Find users who have nmrXiv tokens and access to this publication
     # This could be the publisher, authors, or users with collection access
 
     user_ids = []
@@ -230,7 +237,7 @@ class NmrxivAutoUploadService
       user_ids.concat(collection_user_ids)
     end
 
-    # Remove duplicates and get users with valid NMRXiv tokens
+    # Remove duplicates and get users with valid nmrXiv tokens
     user_ids.uniq.filter_map do |user_id|
       user = User.find_by(id: user_id)
       next unless user
@@ -258,7 +265,7 @@ class NmrxivAutoUploadService
   def upload_to_nmrxiv(publication, token)
     nmrxiv_logger.info("[UPLOAD_SERVICE_START] Initiating upload service - Publication: #{publication.id}, Token provider: #{token.provider}")
 
-    # Upload to NMRXiv using the service (NMRXiv base URL comes from YAML config)
+    # Upload to nmrXiv using the service (nmrXiv base URL comes from YAML config)
     upload_service = NmrxivUploadService.new(publication, token.access_token)
 
     nmrxiv_logger.debug("[UPLOAD_PARAMS] Upload parameters - Publication: #{publication.id}, NMR kinds: #{nmr_kinds&.join(',') || 'none'}, Tracking: true")
@@ -266,15 +273,15 @@ class NmrxivAutoUploadService
     result = upload_service.upload(kinds: nmr_kinds, tracking: true)
 
     if result[:success]
-      nmrxiv_logger.info("[UPLOAD_SUCCESS] Successfully auto-uploaded publication to NMRXiv - Publication: #{publication.id}, URL: #{result[:download_url]}, NMRXiv ID: #{result[:nmrxiv_response]&.dig('id')}, Expires: #{result[:expires_at]}")
+      nmrxiv_logger.info("[UPLOAD_SUCCESS] Successfully auto-uploaded publication to nmrXiv - Publication: #{publication.id}, URL: #{result[:download_url]}, nmrXiv ID: #{result[:nmrxiv_response]&.dig('id')}, Expires: #{result[:expires_at]}")
 
-      Rails.logger.info "Successfully auto-uploaded publication #{publication.id} to NMRXiv"
+      Rails.logger.info "Successfully auto-uploaded publication #{publication.id} to nmrXiv"
 
       # Optionally notify the user of successful upload
       # You could send a notification or log the success
     else
-      nmrxiv_logger.error("[UPLOAD_FAILURE] Failed to auto-upload publication to NMRXiv - Publication: #{publication.id}, Error: #{result[:error]}")
-      Rails.logger.error "Failed to auto-upload publication #{publication.id} to NMRXiv: #{result[:error]}"
+      nmrxiv_logger.error("[UPLOAD_FAILURE] Failed to auto-upload publication to nmrXiv - Publication: #{publication.id}, Error: #{result[:error]}")
+      Rails.logger.error "Failed to auto-upload publication #{publication.id} to nmrXiv: #{result[:error]}"
     end
     result
   rescue => e

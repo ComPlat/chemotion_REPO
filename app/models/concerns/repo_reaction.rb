@@ -14,7 +14,6 @@ module RepoReaction
     end
 
     def auto_set_short_label
-      return if short_label.present?
       return auto_set_short_label_version if previous_version.present?
 
       super
@@ -86,6 +85,8 @@ module RepoReaction
     if previous_version
       previous_element = Reaction.find_by(id: previous_version['id'])
       previous_element.untag_as_previous_version
+      # drop this element from the versions list of every earlier version
+      previous_element.update_versions_tag if ENV['REPO_VERSIONING'] == 'true'
     end
   end
 end

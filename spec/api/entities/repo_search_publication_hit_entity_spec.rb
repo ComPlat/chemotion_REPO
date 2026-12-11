@@ -15,7 +15,7 @@ describe Entities::RepoSearchPublicationHitEntity do
     let(:publication) do
       pub_class = Struct.new(
         :id, :element_type, :element_id, :state, :published_at, :published_by,
-        :element, :doi, :taggable_data, keyword_init: true
+        :element, :public_doi, :taggable_data, keyword_init: true
       )
       pub_class.new(
         id: 42,
@@ -25,12 +25,15 @@ describe Entities::RepoSearchPublicationHitEntity do
         published_at: Time.utc(2025, 6, 1),
         published_by: 11,
         element: element,
-        doi: doi_obj,
+        public_doi: doi_obj,
         taggable_data: {
           'creators' => [
             { 'givenName' => 'Ada', 'familyName' => 'Lovelace',
-              'affiliation' => 'Cambridge', 'ORCID' => '0000-0000-0000-0001' },
+              'affiliationIds' => [1], 'ORCID' => '0000-0000-0000-0001' },
           ],
+          # Affiliations are stored as a top-level id => name map that creators
+          # reference by affiliationIds (matches the entity + the search views).
+          'affiliations' => { '1' => 'Cambridge' },
           'scheme_only' => false,
         },
       )
@@ -46,6 +49,12 @@ describe Entities::RepoSearchPublicationHitEntity do
         contributor_affiliation_by_pub_id: { 42 => 'Sorbonne' },
         ana_cnt_by_pub_id: { 42 => 3 },
       )
+    end
+
+    it 'flags a Sample with an x-vial tag as Molecule Archive' do
+      archive = described_class.represent(publication, serializable: true, xvial_by_pub_id: { 42 => { count: 1 } })
+      expect(archive[:molecule_archive]).to be true
+      expect(representation[:molecule_archive]).to be false
     end
 
     it 'derives the chemotion ID from element type and publication id' do

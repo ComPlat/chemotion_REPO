@@ -4,7 +4,45 @@ import AttachmentFetcher from 'src/fetchers/AttachmentFetcher';
 import ReportsFetcher from 'src/fetchers/ReportsFetcher';
 import ReportTemplateFetcher from 'src/fetchers/ReportTemplateFetcher';
 import UIFetcher from 'src/fetchers/UIFetcher';
-import { GetTypeIds, LoadPreviewIds } from 'src/utilities/ReportHelper';
+import NotificationActions from 'src/stores/alt/actions/NotificationActions';
+import { GetTypeIds, LoadPreviewIds, MissingPreviews } from 'src/utilities/ReportHelper';
+
+const missingIds = (ids, loaded) => ids.filter((id) => !loaded.some((o) => o.id === id));
+
+// UIFetcher.loadReport logs a failed request and resolves undefined.
+const NO_OBJS = { samples: [], reactions: [] };
+
+// Elements already reported as having no preview. Their ids are requested
+// again on every Preview/Label switch, and one warning per report is enough.
+const reportedMissing = new Set();
+
+// The server looks up ids in one collection: the user's "All" collection, or
+// the currentCollection when one is sent. "All" holds every owned element,
+// wherever the report picked it up, but misses shared and synced ones, so the
+// ids it does not return are asked for again in the open collection. `failed`
+// tells a failed request apart from elements the server does not have.
+export const fetchReviewObjs = (targets, currentCollection) => (
+  UIFetcher.loadReport(targets, 'elements').then((result) => {
+    const owned = result || NO_OBJS;
+    const rest = {
+      sample: { checkedIds: missingIds(targets.sample.checkedIds, owned.samples) },
+      reaction: { checkedIds: missingIds(targets.reaction.checkedIds, owned.reactions) },
+    };
+    const anyMissing = rest.sample.checkedIds.length > 0 || rest.reaction.checkedIds.length > 0;
+    if (!currentCollection?.id || !anyMissing) return { ...owned, failed: !result };
+
+    const { id, is_sync_to_me: isSyncToMe } = currentCollection;
+    const params = { ...rest, currentCollection: { id, is_sync_to_me: !!isSyncToMe } };
+    return UIFetcher.loadReport(params, 'elements').then((more) => {
+      const shared = more || NO_OBJS;
+      return {
+        samples: [...owned.samples, ...shared.samples],
+        reactions: [...owned.reactions, ...shared.reactions],
+        failed: !result || !more,
+      };
+    });
+  })
+);
 
 class ReportActions {
   updateImgFormat = value => value
@@ -58,6 +96,7 @@ class ReportActions {
   downloadReport = (id, template) => ({ id, template })
 
   clone = (archive) => {
+    reportedMissing.clear();
     const sampleIds = GetTypeIds(archive.objects, 'sample');
     const reactionIds = GetTypeIds(archive.objects, 'reaction');
     const uiState = {
@@ -84,7 +123,10 @@ class ReportActions {
   }
 
   remove = target => target
-  reset = () => null
+  reset = () => {
+    reportedMissing.clear();
+    return null;
+  }
   updMSVal = (moleculeId, value) => ({ moleculeId, value })
 
   updateThumbNails = attIds => (dispatch) => {
@@ -154,14 +196,40 @@ class ReportActions {
     };
   }
 
-  loadReview = ({ reportState }) => {
-    const state = LoadPreviewIds(reportState);
+  loadReview = ({ reportState, currentCollection }) => {
+    const targets = LoadPreviewIds(reportState);
     return (dispatch) => {
-      UIFetcher.loadReport(state, 'elements')
+      fetchReviewObjs(targets, currentCollection)
         .then((result) => {
+          if (result.failed) {
+            NotificationActions.add({
+              title: 'Preview not loaded',
+              message: 'The previews could not be loaded. Please try again.',
+              level: 'error',
+              position: 'tr',
+              autoDismiss: 10,
+            });
+          } else {
+            const missing = MissingPreviews(targets, result, reportState.selectedObjs)
+              .filter(({ key }) => !reportedMissing.has(key));
+            missing.forEach(({ key }) => reportedMissing.add(key));
+            if (missing.length > 0) {
+              NotificationActions.add({
+                title: 'Preview incomplete',
+                message: `No preview could be loaded for: ${missing.map((m) => m.label).join(', ')}. `
+                  + 'They are left out of Preview and Label but stay in the report.',
+                level: 'warning',
+                position: 'tr',
+                autoDismiss: 10,
+              });
+            }
+          }
           dispatch({ objs: result });
         }).catch((errorMessage) => {
           console.log(errorMessage);
+          // The loading spinner closes on this action; without a dispatch it
+          // would block the page.
+          dispatch({ objs: undefined });
         });
     };
   }

@@ -60,11 +60,27 @@ module ThirdPartyAppHelpers
     update_cache(:download)
     return error!('No read access to attachment', 403) unless read_access?(@attachment, @user)
 
+    data = third_party_app_payload
     content_type 'application/octet-stream'
-    header['Content-Length'] = attachment_filesize.to_s
+    header['Content-Length'] = (spectrum_block_only? ? data.bytesize : attachment_filesize).to_s
     header['Content-Disposition'] = "attachment; filename=#{@attachment.filename}"
     env['api.format'] = :binary
-    @attachment.read_file
+    data
+  end
+
+  # desc: the bytes handed to the third party app for the requested path
+  # @note '/spectrum.<ext>' serves only the spectrum block of a chemspectra jcamp bundle,
+  #   for consumers whose jcamp parser cannot cope with the '##DATA TYPE=LINK' wrapper.
+  #   Every other path keeps returning the stored file verbatim.
+  # @return [String] the file contents
+  def third_party_app_payload
+    data = @attachment.read_file
+    spectrum_block_only? ? Chemotion::Jcamp::Block.spectrum_only(data) : data
+  end
+
+  # @return [Boolean] whether the request asked for the spectrum block alone
+  def spectrum_block_only?
+    File.basename(request.path).start_with?('spectrum.')
   end
 
   # @note: Check file size before download from the third party app

@@ -87,7 +87,7 @@ const RepoGenericHubDesc = () => (
         <h3 style={{ color: '#495057' }}>
           Welcome to the <strong>LabIMotion Template Hub</strong>
         </h3>
-        <p style={{ fontSize: '16px', color: '#6c757d', marginBottom: '0' }}>
+        <p style={{ fontSize: '16px', color: '#636b72', marginBottom: '0' }}>
           Your platform for sharing new elements, segments, and datasets
           templates.
         </p>

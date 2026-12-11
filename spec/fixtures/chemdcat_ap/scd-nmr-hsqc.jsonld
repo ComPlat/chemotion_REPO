@@ -1,0 +1,157 @@
+{
+  "@context": "https://www.chemotion-repository.net/api/v1/public/chemdcat_context",
+  "@type": "SubstanceSampleCharacterizationDataset",
+  "id": "doi:10.14272/UGRXAOUDHZOHPF-UHFFFAOYSA-N/CHMO0000604",
+  "other_identifier": [
+    {
+      "@type": "Identifier",
+      "notation": "https://www.chemotion-repository.net/inchikey/UGRXAOUDHZOHPF-UHFFFAOYSA-N/CHMO0000604"
+    }
+  ],
+  "title": [
+    "heteronuclear single quantum coherence (HSQC)"
+  ],
+  "description": [
+    "HSQC NMR spectroscopy of CRS-50440."
+  ],
+  "theme": [
+    {
+      "@type": "Concept",
+      "preferred_label": [
+        "Science and technology"
+      ]
+    }
+  ],
+  "is_about_entity": [
+    {
+      "@type": "SubstanceSample",
+      "id": "doi:10.14272/UGRXAOUDHZOHPF-UHFFFAOYSA-N.2",
+      "title": "CRS-50440",
+      "description": "The analysed chemical substance sample CRS-50440.",
+      "rdf_type": {
+        "id": "CHEBI:59999",
+        "title": "chemical substance"
+      },
+      "composed_of": [
+        {
+          "@type": "ChemicalEntity",
+          "id": "doi:10.14272/UGRXAOUDHZOHPF-UHFFFAOYSA-N.2#EvaluatedCompound",
+          "description": "compound assigned to doi:10.14272/UGRXAOUDHZOHPF-UHFFFAOYSA-N.2",
+          "inchikey": [
+            {
+              "@type": "InChIKey",
+              "value": "KVOIVNBYNQXCNY-BOCHJOTCSA-N",
+              "description": "assigned InChiKey"
+            }
+          ],
+          "inchi": [
+            {
+              "@type": "InChi",
+              "value": "InChI=1S/C11H12N2S/c1-12-7-10-8-14-11(13-10)9-5-3-2-4-6-9/h2-6,8,12H,7H2,1H3",
+              "description": "assigned InChi"
+            }
+          ],
+          "smiles": [
+            {
+              "@type": "SMILES",
+              "value": "CNCc1csc(n1)c1ccccc1",
+              "description": "assigned SMILES"
+            }
+          ],
+          "molecular_formula": [
+            {
+              "@type": "MolecularFormula",
+              "value": "C11H12N2S",
+              "description": "assigned molecular formula"
+            }
+          ],
+          "iupac_name": [
+            {
+              "@type": "IUPACName",
+              "value": "N-methyl-1-(2-phenyl-1,3-thiazol-4-yl)methanamine",
+              "description": "Chemotion IUPAC name"
+            }
+          ],
+          "has_molar_mass": [
+            {
+              "@type": "MolarMass",
+              "has_quantity_type": "http://qudt.org/vocab/quantitykind/MolarMass",
+              "unit": "https://qudt.org/vocab/unit/GM-PER-MOL",
+              "value": 204.072119,
+              "description": "Molar mass as specified in the Chemotion repository."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "was_generated_by": [
+    {
+      "@type": "SubstanceSampleCharacterization",
+      "id": "doi:10.14272/UGRXAOUDHZOHPF-UHFFFAOYSA-N/CHMO0000604#X27932",
+      "title": [
+        "X27932"
+      ],
+      "description": [
+        "heteronuclear single quantum coherence (HSQC)"
+      ],
+      "rdf_type": {
+        "id": "CHMO:0000604",
+        "title": "heteronuclear single quantum coherence (HSQC)"
+      },
+      "evaluated_entity": [
+        {
+          "id": "doi:10.14272/UGRXAOUDHZOHPF-UHFFFAOYSA-N.2",
+          "title": "CRS-50440"
+        }
+      ],
+      "carried_out_by": [
+        {
+          "@type": "Device",
+          "id": "doi:10.14272/UGRXAOUDHZOHPF-UHFFFAOYSA-N/CHMO0000604#Instrument",
+          "rdf_type": {
+            "id": "CHMO:0000613",
+            "title": "NMR spectrometer"
+          },
+          "title": "Avance III 400 NMR spectrometer",
+          "description": "used instrument"
+        },
+        {
+          "@type": "DissolvingSubstance",
+          "id": "doi:10.14272/UGRXAOUDHZOHPF-UHFFFAOYSA-N/CHMO0000604#Solvent",
+          "rdf_type": {
+            "id": "NCIT:C45790",
+            "title": "Solvent"
+          },
+          "title": "CDCl3",
+          "description": "used solvent"
+        }
+      ]
+    }
+  ],
+  "creator": [
+    {
+      "@type": "Agent",
+      "name": [
+        "Ada Lovelace"
+      ]
+    }
+  ],
+  "publisher": {
+    "@type": "Agent",
+    "name": [
+      "chemotion-repository"
+    ]
+  },
+  "dataset_distribution": [
+    {
+      "@type": "Distribution",
+      "access_URL": "https://www.chemotion-repository.net/inchikey/UGRXAOUDHZOHPF-UHFFFAOYSA-N/CHMO0000604",
+      "licence": {
+        "@type": "LicenseDocument",
+        "id": "http://creativecommons.org/licenses/by-sa/4.0/",
+        "title": "Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)"
+      }
+    }
+  ]
+}

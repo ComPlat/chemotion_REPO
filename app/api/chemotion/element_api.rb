@@ -68,7 +68,7 @@ module Chemotion
               user_ids,
               pl
             ).first
-            @collection = Collection.find(@s_collection.collection_id)
+            @collection = Collection.find_by(id: @s_collection&.collection_id)
           else
             @collection = Collection.where(
               'id = ? AND ((user_id in (?) AND (is_shared IS NOT TRUE OR permission_level > ?)) OR shared_by_id = ?)',
@@ -121,7 +121,8 @@ module Chemotion
           result['samples'] = @collection.samples.by_ui_state(params['sample']).map do |sample|
             calculator = ElementDetailLevelCalculator.new(user: current_user, element: sample)
 
-            Entities::SampleEntity.represent(sample, detail_levels: calculator.detail_levels)
+            Entities::SampleEntity.represent(sample, detail_levels: calculator.detail_levels,
+                                                     current_user: current_user)
           end
         end
 
@@ -129,7 +130,8 @@ module Chemotion
           result['reactions'] = @collection.reactions.by_ui_state(params['reaction']).map do |reaction|
             calculator = ElementDetailLevelCalculator.new(user: current_user, element: reaction)
 
-            Entities::ReactionEntity.represent(reaction, detail_levels: calculator.detail_levels)
+            Entities::ReactionEntity.represent(reaction, detail_levels: calculator.detail_levels,
+                                                         current_user: current_user)
           end
         end
 
@@ -172,7 +174,8 @@ module Chemotion
               detail_levels = ElementDetailLevelCalculator.new(user: current_user, element: sample).detail_levels
               serialized_element = Entities::SampleEntity.represent(
                 sample,
-                detail_levels: detail_levels
+                detail_levels: detail_levels,
+                current_user: current_user,
               ).serializable_hash
               serialized_element[:literatures] = citation_for_elements(sample.id, 'Sample')
               serialized_element
@@ -181,7 +184,8 @@ module Chemotion
               detail_levels = ElementDetailLevelCalculator.new(user: current_user, element: reaction).detail_levels
               serialized_element = Entities::ReactionEntity.represent(
                 reaction,
-                detail_levels: detail_levels
+                detail_levels: detail_levels,
+                current_user: current_user,
               ).serializable_hash
               serialized_element[:literatures] = citation_for_elements(reaction.id, 'Reaction')
               serialized_element

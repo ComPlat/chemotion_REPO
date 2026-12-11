@@ -11,14 +11,14 @@ module Chemotion
     # MV helper transitively includes the live helper; each method runtime-
     # dispatches on `RepoSearchConfig.use_mv`.
     helpers RepoSearchFacetHelpersMv
-    helpers ParamsHelpers
+    helpers RepoSearchParamsHelpers
 
     namespace :repo_search do
       helpers do
         # Pull the filter set from the request params. Keys are arrays so the
         # SQL helpers can treat them uniformly.
         def collect_filters
-          %i[years authors contributors institutions element_types ontologies reaction_types embargoes]
+          %i[years authors contributors institutions element_types ontologies reaction_types embargoes user_labels]
             .index_with { |k| Array(params[k]).flatten }
             .merge(scheme_only: scheme_only_param, q: params[:q].to_s.strip.presence)
         end
@@ -90,19 +90,7 @@ module Chemotion
       # ------------------------------------------------------------------
       desc 'Aggregated facet counts for the publication search panel'
       params do
-        optional :years, type: [Integer]
-        optional :authors, type: [Integer]
-        optional :contributors, type: [Integer]
-        optional :institutions, type: [String]
-        optional :element_types, type: [String]
-        optional :ontologies, type: [String]
-        optional :reaction_types, type: [String]
-        optional :embargoes, type: [String]
-        optional :scheme_only, type: Boolean
-        optional :q, type: String
-        optional :structure_query, type: String
-        optional :structure_match, type: String, values: %w[sub sim]
-        optional :tanimoto, type: Float
+        use :repo_search_filter_params
       end
       get :facets do
         t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -144,6 +132,7 @@ module Chemotion
           institutions: facet_institutions(scope_for.call(:institutions)),
           ontologies: facet_ontologies(scope_for.call(:ontologies)),
           embargoes: facet_embargoes(scope_for.call(:embargoes)),
+          user_labels: facet_user_labels(scope_for.call(:user_labels)),
           scheme_only: { count: scope_for.call(element_group_keys).where(scheme_clause).count },
         }
       end
@@ -154,10 +143,7 @@ module Chemotion
       # ------------------------------------------------------------------
       desc 'Autocomplete suggestions for a single facet'
       params do
-        requires :facet, type: String,
-                         values: %w[year author contributor institution ontology reaction_type embargo]
-        optional :q, type: String, default: ''
-        optional :limit, type: Integer, default: RepoSearchFacetHelpers::DEFAULT_FACET_VALUE_LIMIT
+        use :repo_search_facet_values_params
       end
       get :facet_values do
         limit = [params[:limit].to_i, RepoSearchFacetHelpers::MAX_FACET_VALUE_LIMIT].min
@@ -176,6 +162,8 @@ module Chemotion
           { result: autocomplete_reaction_types(params[:q], limit: limit) }
         when 'embargo'
           { result: autocomplete_embargoes(params[:q], limit: limit) }
+        when 'user_label'
+          { result: autocomplete_user_labels(params[:q], limit: limit) }
         end
       end
 
@@ -185,22 +173,7 @@ module Chemotion
       # ------------------------------------------------------------------
       desc 'Faceted publication search results'
       params do
-        optional :years, type: [Integer]
-        optional :authors, type: [Integer]
-        optional :contributors, type: [Integer]
-        optional :institutions, type: [String]
-        optional :element_types, type: [String]
-        optional :ontologies, type: [String]
-        optional :reaction_types, type: [String]
-        optional :embargoes, type: [String]
-        optional :scheme_only, type: Boolean
-        optional :q, type: String
-        optional :structure_query, type: String
-        optional :structure_match, type: String, values: %w[sub sim]
-        optional :tanimoto, type: Float
-        optional :page, type: Integer, default: 1
-        optional :per_page, type: Integer, default: 20
-        optional :sort, type: String, values: %w[recent oldest], default: 'recent'
+        use :repo_search_results_params
       end
       get :results do
         t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -252,6 +225,7 @@ module Chemotion
           contributor_affiliation_by_pub_id: contributor_affiliations_by_publication_id(publications),
           ana_cnt_by_pub_id: ana_cnt_by_publication_id(publications),
           xvial_by_pub_id: xvial_by_publication_id(publications, current_user),
+          archive_by_pub_id: archive_by_publication_id(publications),
         }
 
         {

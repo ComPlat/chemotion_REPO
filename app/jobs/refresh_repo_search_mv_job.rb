@@ -1,25 +1,24 @@
 # frozen_string_literal: true
 
-# Refreshes a single search materialized view (publication search or molecule
-# archive). Enqueue once per MV so each gets independent retry semantics and
-# DJ visibility.
+# Refreshes a search materialized view. Enqueue once per MV so each gets
+# independent retry semantics and DJ visibility.
 #
 #   RefreshRepoSearchMvJob.perform_later('MvPublicationSearchSnapshot')
-#   RefreshRepoSearchMvJob.perform_later('MvMoleculeArchiveSnapshot')
 #
-# The companion regular views (`v_publication_search_delta`,
-# `v_molecule_archive_delta`) cover the gap between refreshes via the union view.
+# The companion regular view (`v_publication_search_delta`) covers the gap
+# between refreshes via the union view.
 class RefreshRepoSearchMvJob < ApplicationJob
-  queue_as :default
+  queue_as :repo_search_mv
 
-  SUPPORTED_MODELS = %w[MvPublicationSearchSnapshot MvMoleculeArchiveSnapshot].freeze
+  SUPPORTED_MODELS = %w[MvPublicationSearchSnapshot].freeze
 
   # Postgres rejects `REFRESH MATERIALIZED VIEW CONCURRENTLY` if the MV has
   # never been populated WITH DATA (typical for a freshly-created MV with
   # `no_data: true`). In that case we want to fall back to a plain refresh so
   # the view still gets populated. Anything else (lock timeout, deadlock,
-  # network blip) should raise so the job retries instead of silently taking
-  # an ACCESS EXCLUSIVE lock on the read path.
+  # network blip) should raise and fail the job rather than silently taking an
+  # ACCESS EXCLUSIVE lock on the read path (see max_attempts below — a failure
+  # is mailed to the help desk and left as a failed row, never retried).
   #
   # Postgres phrases the unpopulated-MV error differently across versions:
   # older ones say the view "has not been populated", PG16 says CONCURRENTLY
@@ -31,6 +30,21 @@ class RefreshRepoSearchMvJob < ApplicationJob
     /REFRESH MATERIALIZED VIEW CONCURRENTLY cannot run inside a transaction block/i,
   ].freeze
 
+  # Run once, never retry. A refresh that fails is almost always failing for a
+  # reason a retry cannot fix (bad view definition, lock timeout under load),
+  # and the delta views keep the search path correct until the next scheduled
+  # run — so retrying just piles more ACCESS EXCLUSIVE pressure on the DB.
+  def max_attempts
+    1
+  end
+
+  # Keep the failed delayed_jobs row (failed_at + last_error) instead of
+  # deleting it, so a failed refresh is visible after the fact. Overrides the
+  # global Delayed::Worker.destroy_failed_jobs (true) for this job only.
+  def destroy_failed_jobs?
+    false
+  end
+
   def perform(model_name)
     raise ArgumentError, "unsupported MV: #{model_name}" unless SUPPORTED_MODELS.include?(model_name)
 
@@ -41,11 +55,23 @@ class RefreshRepoSearchMvJob < ApplicationJob
       log_mv_refresh(model: model, started: started, fell_back: fell_back)
     rescue StandardError => e
       log_mv_refresh(model: model, started: started, error: e)
+      notify_help_desk(model_name, e)
       raise
     end
   end
 
   private
+
+  # Mail ENV['HELPDESK'] on failure. The job does not retry, so without this a
+  # failed refresh is only visible in log/repo_search.log and the failed
+  # delayed_jobs row. mail_job_error is a no-op when HELPDESK is unset.
+  # A mail problem must never mask the refresh error we are about to re-raise.
+  def notify_help_desk(model_name, error)
+    msg = "[#{model_name}] #{error.class}: #{error.message.lines.first&.strip}"
+    PublicationMailer.mail_job_error(self.class.name, model_name, msg).deliver_now
+  rescue StandardError => e
+    Rails.logger.warn("#{self.class} help-desk notification failed: #{e.message}")
+  end
 
   # Returns true if we used a plain (locking) refresh instead of CONCURRENTLY,
   # false if CONCURRENTLY succeeded.

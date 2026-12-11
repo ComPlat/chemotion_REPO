@@ -287,7 +287,7 @@ class Import::ImportSdf < Import::ImportSamples
 
     babel_info_array.map.with_index do |babel_info, i|
       mf = molfiles[i]
-      if Chemotion::MolfilePolymerSupport.has_polymers_list_tag?(mf.to_s)
+      if Chemotion::MolfilePolymerSupport.has_polymer_content?(mf.to_s)
         find_or_create_polymer_molfile_entry(mf.to_s.strip, babel_info)
       elsif babel_info[:inchikey].present?
         m = Molecule.find_or_create_by_molfile(mf, babel_info)
@@ -309,9 +309,7 @@ class Import::ImportSdf < Import::ImportSamples
     cleaned = clean_molfile_for_inchikey(raw_molfile)
     return { name: nil, inchikey: nil, svg: 'no_image_180.svg' } if cleaned.blank?
 
-    molfile_for_babel = cleaned.dup
-    molfile_for_babel = "\n#{molfile_for_babel}" unless molfile_for_babel.start_with?("\n")
-    molfile_for_babel = "#{molfile_for_babel}\n" unless molfile_for_babel.end_with?("\n")
+    molfile_for_babel = Chemotion::MolfilePolymerSupport.normalize_for_open_babel(cleaned)
     babel_info = Chemotion::OpenBabelService.molecule_info_from_molfile(molfile_for_babel)
 
     molecule = if babel_info[:inchikey].present?
@@ -352,14 +350,12 @@ class Import::ImportSdf < Import::ImportSamples
   # keeps full molfile and uses polymer find/create + SVG reprocess; otherwise sanitizes and finds by inchikey.
   def molecule_and_molfile_for_row(molfile)
     raw = molfile.to_s.strip
-    if Chemotion::MolfilePolymerSupport.has_polymers_list_tag?(raw)
+    if Chemotion::MolfilePolymerSupport.has_polymer_content?(raw)
       raw = unescape_textnode_octal_in_molfile(raw)
       cleaned = Chemotion::MolfilePolymerSupport.clean_molfile_for_inchikey(raw)
       return [nil, nil, nil] if cleaned.blank?
 
-      molfile_for_babel = cleaned.dup
-      molfile_for_babel = "\n#{molfile_for_babel}" unless molfile_for_babel.start_with?("\n")
-      molfile_for_babel = "#{molfile_for_babel}\n" unless molfile_for_babel.end_with?("\n")
+      molfile_for_babel = Chemotion::MolfilePolymerSupport.normalize_for_open_babel(cleaned)
       babel_info = Chemotion::OpenBabelService.molecule_info_from_molfile(molfile_for_babel)
       molecule = if babel_info[:inchikey].present?
                    Molecule.find_or_create_by_molfile(raw, babel_info)

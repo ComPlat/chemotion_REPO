@@ -38,19 +38,35 @@ module Repo
       raise e
     end
 
+    # The group leaders the submitter named, and whether they pre-approved, are part of the review,
+    # so only those it is for - a submitter, a reviewer, a group leader - get them
+    # (Publication#review_visible_to?).
     def self.repo_review_info(root_publication, user_id)
-      {
-        submitter: root_publication&.published_by == user_id || root_publication&.review&.dig('submitters')&.include?(user_id) || false,
-        reviewer: User.reviewer_ids&.include?(user_id) || false,
-        groupleader: root_publication&.review&.dig('reviewers')&.include?(user_id),
-        leaders: User.where(id: root_publication&.review&.dig('reviewers'))&.map{ |u| { name: u.name, id: u.id, type: u.type } },
-        preapproved: root_publication&.review&.dig('checklist', 'glr', 'status') == true,
-        review_level: Repo::FetchHandler.repo_review_level(root_publication, user_id)
-      }
+      review = root_publication&.review || {}
+      roles = review_roles(root_publication, review, user_id)
+      in_review = roles.values.any?
+      roles.merge(
+        leaders: in_review ? review_leaders(review) : [],
+        preapproved: in_review && review.dig('checklist', 'glr', 'status') == true,
+        review_level: Repo::FetchHandler.repo_review_level(root_publication, user_id),
+      )
     rescue StandardError => e
       Rails.logger.error(e.message)
       Rails.logger.error(e.backtrace.join("\n"))
       raise e
+    end
+
+    # Whether the user is a submitter, a reviewer or a group leader of the submission
+    def self.review_roles(root_publication, review, user_id)
+      {
+        submitter: root_publication&.published_by == user_id || Array(review['submitters']).include?(user_id),
+        reviewer: User.reviewer_ids.include?(user_id),
+        groupleader: Array(review['reviewers']).include?(user_id),
+      }
+    end
+
+    def self.review_leaders(review)
+      User.where(id: review['reviewers']).map { |u| { name: u.name, id: u.id, type: u.type } }
     end
 
     def self.repo_review_level(root_publication, user_id)
@@ -87,8 +103,10 @@ module Repo
         <<~SQL
         reactions_samples.id,
         (select name from molecule_names mn where mn.id = samples.molecule_name_id) as molecule_iupac_name,
-        molecules.iupac_name, molecules.sum_formular,
-        molecules.molecular_weight, samples.name, samples.short_label,
+        molecules.iupac_name,
+        case when samples.decoupled then samples.sum_formula else molecules.sum_formular end as sum_formular,
+        case when samples.decoupled then nullif(samples.molecular_mass, 0) else molecules.molecular_weight end as molecular_weight,
+        samples.name, samples.short_label,
         samples.real_amount_value, samples.real_amount_unit,
         samples.target_amount_value, samples.target_amount_unit,
         samples.purity, samples.density, samples.external_label,
@@ -148,7 +166,8 @@ module Repo
         if r['mat_group'] === 'solvents'
           r['equivalent'] = r['amount_l'] / solvents_sum
         else
-          r['amount_mol'] = unit === 'mol'? value : has_molarity ? r['amount_l'] * molarity : r['amount_g'].to_f * purity / molecular_weight
+          # without a molar mass (a decoupled sample may lack one) the amount in mol is unknown
+          r['amount_mol'] = unit === 'mol'? value : has_molarity ? r['amount_l'] * molarity : r['molecular_weight'].nil? ? nil : r['amount_g'].to_f * purity / molecular_weight
           r['dmv'] = !has_molarity && !has_density ? '- / -' : has_density ? + density.to_s + ' / - ' : ' - / ' + molarity.to_s + r['molarity_unit']
         end
 

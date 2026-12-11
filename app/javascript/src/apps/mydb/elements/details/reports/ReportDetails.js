@@ -75,7 +75,8 @@ export default function ReportDetails({ report }) {
     if (fetchPreviewTabs.indexOf(key) >= 0) {
       LoadingActions.start.defer();
       const reportState = ReportStore.getState();
-      ReportActions.loadReview.defer({ reportState });
+      const { currentCollection } = UIStore.getState();
+      ReportActions.loadReview.defer({ reportState, currentCollection });
     }
   }, []);
 

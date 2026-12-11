@@ -22,8 +22,9 @@ const DownloadMetadataBtn = (l) => {
           contents: contentUrl
         })}
         variant="outline-dark"
+        aria-label="download published metadata"
       >
-        <i className="fa fa-file-code-o" />
+        <i className="fa fa-file-code-o" aria-hidden="true" />
       </Button>
     </OverlayTrigger>
   );

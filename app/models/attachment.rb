@@ -174,16 +174,16 @@ class Attachment < ApplicationRecord
     update!(attachable_id: c_id, attachable_type: 'ResearchPlan')
   end
 
-  # Rewrite read attribute for filesize
+  # Rewrite read attribute for filesize. Read from the column rather than
+  # through `attachment`: Shrine loads the derivatives with the file, so one
+  # malformed derivative would make this raise.
   def filesize
-    # read_attribute(:filesize).presence || attachment['size']
-    attachment && attachment['size']
+    attachment_data&.dig('metadata', 'size')
   end
 
-  # Rewrite read attribute for content_type
+  # Rewrite read attribute for content_type; see #filesize.
   def content_type
-    # read_attribute(:content_type).presence || attachment['mime_type']
-    attachment && attachment['mime_type']
+    attachment_data&.dig('metadata', 'mime_type')
   end
 
   def reload
@@ -290,6 +290,10 @@ class Attachment < ApplicationRecord
     [nil, nil]
   end
 
+  def self.logger
+    @@attachment_logger ||= Logger.new(Rails.root.join('log/attachment.log')) # rubocop:disable Style/ClassVars
+  end
+
   private
 
   def generate_key
@@ -326,9 +330,28 @@ class Attachment < ApplicationRecord
 
     raise 'User quota exceeded' if user_quota_exceeded?
 
-    attachment_attacher.create_derivatives
+    create_derivatives_or_log
 
     update_column('attachment_data', attachment_data) # rubocop:disable Rails/SkipsModelValidations
+  end
+
+  # Derivatives are thumbnails, annotations and preview conversions: cosmetic
+  # next to the file, which is attached and validated by the time they are
+  # built. Letting one raise took the whole save with it — this runs from an
+  # after_save callback, so inside Repo::Submission's build transaction a
+  # thumbnail an image tool could not produce rolled back an entire
+  # publication. Keep the attachment, log, and go on without the derivative.
+  def create_derivatives_or_log
+    attachment_attacher.create_derivatives
+  rescue StandardError => e
+    Attachment.logger.error <<~TXT
+      ---------  #{self.class.name} create_derivatives ------------
+        attachment_id: #{id}, filename: #{filename}
+
+        Error Message: #{e.message}
+        #{e.backtrace&.join("\n")}
+      --------------------------------------------------------------------
+    TXT
   end
 
   def check_file_size

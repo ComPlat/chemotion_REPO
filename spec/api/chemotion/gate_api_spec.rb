@@ -41,6 +41,34 @@ describe Chemotion::GateAPI do
         expect(response).to have_http_status :ok
       end
     end
+
+    context 'when the Origin header is absent' do
+      let(:headers) { { 'AUTHORIZATION' => "Bearer #{token}" } }
+
+      it 'returns unauthorized instead of raising' do
+        expect(response).to have_http_status :unauthorized
+      end
+    end
+
+    context 'when the Origin header does not match the token' do
+      let(:headers) do
+        { 'AUTHORIZATION' => "Bearer #{token}", 'Origin' => 'https://elsewhere.example.net' }
+      end
+
+      it 'returns unauthorized' do
+        expect(response).to have_http_status :unauthorized
+      end
+    end
+
+    context 'when the token carries no origin claim' do
+      let(:payload) do
+        { collection: c1, iss: user.email, exp: 7.days.from_now.to_i }
+      end
+
+      it 'returns unauthorized instead of raising' do
+        expect(response).to have_http_status :unauthorized
+      end
+    end
   end
 
   describe 'jwt' do

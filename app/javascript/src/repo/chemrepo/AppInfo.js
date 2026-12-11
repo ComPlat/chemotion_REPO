@@ -27,7 +27,9 @@ const topics = [
 const versionLinkDefs = [
   { label: 'ELN', url: 'https://www.chemotion.net/docs/eln', key: 'elnVersion' },
   { label: 'LabIMotion', url: 'https://www.chemotion.net/docs/labimotion', key: 'labimotionVersion' },
-  { label: 'Spectra Viewer APP', url: null, key: 'spectraVersion' },
+  { label: 'LabIMotion UI', url: null, key: 'genericUiVersion' },
+  { label: 'ChemSpectra UI', url: null, key: 'spectraVersion' },
+  { label: 'ChemSpectra BE', url: null, key: 'spectraBackendVersion' },
 ];
 
 const docLink = (href, text) => (

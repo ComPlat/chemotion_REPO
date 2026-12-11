@@ -12,7 +12,10 @@ import GenericDSsFetcher from 'src/fetchers/GenericDSsFetcher';
 import UsersFetcher from 'src/fetchers/UsersFetcher';
 import LoadingActions from 'src/stores/alt/actions/LoadingActions';
 import { GenericMenu, Unauthorized } from 'src/apps/generic/GenericUtils';
-import { notification, submit } from 'src/apps/generic/Utils';
+import { notification, submit, mergeDoiStates } from 'src/apps/generic/Utils';
+// import CollaboratorFetcher from 'src/repo/fetchers/CollaboratorFetcher';
+import LabimotionDoiFetcher from 'src/fetchers/LabimotionDoiFetcher';
+import DoiRegCell from 'src/repo/generic/DoiRenderer';
 
 const FN_ID = 'GenericDatasets';
 
@@ -40,16 +43,18 @@ export default class GenericDatasetsAdmin extends React.Component {
     Promise.all([
       GenericElsFetcher.fetchElementKlasses(),
       GenericDSsFetcher.listDatasetKlass(),
-      UsersFetcher.fetchCurrentUser()
+      UsersFetcher.fetchCurrentUser(),
+      // Tolerate a DOI-less host: the grid still renders, just without state.
+      LabimotionDoiFetcher.fetchStates('dataset').catch(() => ({})),
     ])
-      .then(([klassResult, elementsResult, userResult]) => {
+      .then(([klassResult, elementsResult, userResult, doiStates]) => {
         if (klassResult.error || elementsResult?.error || userResult?.error) {
           throw new Error(klassResult.error || elementsResult?.error || userResult?.error);
         }
         const klasses = sortBy(klassResult.klass || [], ['label']);
         this.setState({
           klasses,
-          elements: elementsResult.klass || [],
+          elements: mergeDoiStates(elementsResult.klass || [], doiStates),
           currentUser: userResult.user || {}
         });
       })
@@ -121,8 +126,12 @@ export default class GenericDatasetsAdmin extends React.Component {
 
   fetchElements() {
     LoadingActions.start();
-    GenericDSsFetcher.listDatasetKlass().then((result) => {
-      this.setState({ elements: result.klass });
+    Promise.all([
+      GenericDSsFetcher.listDatasetKlass(),
+      // Tolerate a DOI-less host: the grid still renders, just without state.
+      LabimotionDoiFetcher.fetchStates('dataset').catch(() => ({})),
+    ]).then(([result, states]) => {
+      this.setState({ elements: mergeDoiStates(result.klass, states) });
     }).finally(() => {
       LoadingActions.stop();
     });
@@ -197,6 +206,7 @@ export default class GenericDatasetsAdmin extends React.Component {
         gridData={els}
         klasses={klasses}
         refSource={{ currentUser }}
+        regComp={{ doi: DoiRegCell }}
       />
     );
   }

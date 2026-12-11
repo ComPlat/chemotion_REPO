@@ -28,6 +28,7 @@ export default class AutoCompleteInput extends React.Component {
 
     this.onUIChange = this.onUIChange.bind(this);
     this.overlayTarget = React.createRef();
+    this.suggestionRefs = {};
 
     this.timeout = 6e2; // 600ms timeout for input typing
     this.doneTyping = this.doneTyping.bind(this);
@@ -68,6 +69,7 @@ export default class AutoCompleteInput extends React.Component {
 
   focusNewSuggestionIndex(direction = 1) {
     let { suggestions, suggestionFocus } = this.state;
+    if (!suggestions || suggestions.length === 0) { return; }
     let length = suggestions.length;
     let sF = suggestionFocus == null ? length - 1 : suggestionFocus;
     let newSuggestionIndex = sF + direction;
@@ -77,9 +79,12 @@ export default class AutoCompleteInput extends React.Component {
   }
 
   focusSuggestion(newFocus) {
-    let { suggestions, suggestionFocus, value, valueBeforeFocus } = this.state;
+    let { suggestions, value, valueBeforeFocus } = this.state;
+    // The suggestion list can be replaced by a newer fetch while an index is
+    // still focused, so never assume the index is still in range.
+    if (!suggestions || !suggestions[newFocus]) { return; }
+
     let newState = {};
-    let sF = !suggestionFocus ? 0 : suggestionFocus;
     if (!valueBeforeFocus) {
       newState.valueBeforeFocus = value;
     }
@@ -90,17 +95,12 @@ export default class AutoCompleteInput extends React.Component {
     }
 
     newState.suggestionFocus = newFocus;
-    ReactDOM.findDOMNode(this.refs['suggestion_' + sF])
-      .classList.remove('active');
-    let newFocusDom = ReactDOM.findDOMNode(this.refs['suggestion_' + newFocus]);
-    newFocusDom.classList.add('active');
-
     this.setState(newState);
 
-    const listSuggestions = this.listSuggestions;
-
     // Scroll to element
-    if (listSuggestions &&
+    const listSuggestions = this.listSuggestions;
+    const newFocusDom = this.suggestionRefs[newFocus];
+    if (listSuggestions && newFocusDom &&
       (newFocusDom.offsetTop > (listSuggestions.scrollTop + listSuggestions.offsetHeight - 70) ||
         (newFocusDom.offsetTop < listSuggestions.scrollTop))) {
       listSuggestions.scrollTop = newFocusDom.offsetTop - (11 * listSuggestions.offsetTop);
@@ -130,6 +130,8 @@ export default class AutoCompleteInput extends React.Component {
       if (result.length > 0) {
         newState.suggestions = result;
         newState.showSuggestions = show;
+        // A new result set invalidates the previously focused index.
+        newState.suggestionFocus = null;
       } else {
         newState.suggestions = null;
         newState.error = "Nothing was found.";
@@ -269,7 +271,7 @@ export default class AutoCompleteInput extends React.Component {
   }
 
   renderSuggestions() {
-    const { suggestions, error } = this.state;
+    const { suggestions, error, suggestionFocus } = this.state;
     const types = {
       sample_name: { icon: 'icon-sample', label: 'Sample Name' },
       sample_short_label: { icon: 'icon-sample', label: 'Sample Short Label' },
@@ -350,7 +352,14 @@ export default class AutoCompleteInput extends React.Component {
                 onClick={() => this.selectSuggestion()}
                 onMouseEnter={() => this.focusSuggestion(index)}
                 key={'suggestion_' + index}
-                ref={'suggestion_' + index}
+                active={index === suggestionFocus}
+                ref={(el) => {
+                  if (el) {
+                    this.suggestionRefs[index] = el;
+                  } else {
+                    delete this.suggestionRefs[index];
+                  }
+                }}
               >
                 <h4 className="text-break">{name}</h4>
                 <i className={`pe-1 ${icon}`}></i>

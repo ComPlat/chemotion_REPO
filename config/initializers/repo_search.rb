@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
-# Feature flag for the materialized-view-backed publication / molecule archive
-# search. When true, the search helpers read from `v_publication_search` /
-# `v_molecule_archive`; otherwise they run live joins.
+# Feature flag for the materialized-view-backed publication search: when true,
+# the API helpers read `v_publication_search` instead of joining live tables.
+# The Molecule Archive is a data type of that search and uses the same view.
 # Default: off in production, on in development/test.
 #
 # Stored on a dedicated module (not Rails.application.config.x) because
@@ -12,16 +12,14 @@ module RepoSearchConfig
   class << self
     attr_accessor :use_mv
 
-    # Single search logger shared by publication search (RepoSearchAPI, see
-    # #log_repo_search) and molecule archive search (RepoCompoundSearchAPI, see
-    # #log_archive_search). Keeps the search path (MV vs REALTIME) and per-
-    # request context out of the noisy main Rails log; one line per request.
-    # The two sources are told apart by the `source=` and `event=` tokens.
-    # Lazily built and memoized.
+    # Search logger for the publication search (RepoSearchAPI, see
+    # #log_repo_search) and the jobs that feed it (MV refresh, compound data
+    # sync). Keeps the search path (MV vs REALTIME) and per-request context out
+    # of the noisy main Rails log; one line per request. Sources are told apart
+    # by the `source=` and `event=` tokens. Lazily built and memoized.
     def logger
       search_logger('repo_search')
     end
-    alias archive_logger logger
 
     # Render a flat hash into a compact `key=val key=val` line. Hash/array
     # values are JSON-encoded so a structured field survives as one token.

@@ -184,6 +184,13 @@ module Chemotion
 
       desc 'Log out current_user'
       delete 'sign_out' do
+        Rails.logger.info("API logout: user #{current_user&.id} from IP #{request.ip}")
+
+        # Warden::Proxy#logout resets the session and expires the remember-me
+        # cookie, so the browser gets a fresh empty cookie. Dropping the Rack
+        # session instead would leave the old cookie valid in the browser.
+        env['warden']&.logout
+
         status 204
       end
     end

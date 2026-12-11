@@ -73,6 +73,29 @@ RSpec.describe Attachment do
     end
   end
 
+  # Derivatives are built from an after_save callback, so one that raised took
+  # the save with it — and inside Repo::Submission's build transaction that
+  # rolled an entire publication back over a thumbnail an image tool could not
+  # produce.
+  describe 'when a derivative cannot be built' do
+    let(:attachment) { build(:attachment) }
+
+    before do
+      allow(attachment.attachment_attacher).to receive(:create_derivatives)
+        .and_raise('convert: no decode delegate for this image format')
+    end
+
+    it 'still saves the attachment' do
+      expect { attachment.save! }.not_to raise_error
+    end
+
+    it 'still stores the file' do
+      attachment.save!
+
+      expect(attachment.read_file).to eq("Hello world\n")
+    end
+  end
+
   describe '#abs_path' do
     it 'returns the absolute path of file' do
       expected_path = Rails.root.join("uploads/test/1/#{attachment.identifier}").to_s
@@ -862,6 +885,13 @@ RSpec.describe Attachment do
       create(:attachment, :with_pdf, filename: 'JB-R23.pdf').tap do |a|
         a.update_columns(created_for: user.id) # rubocop:disable Rails/SkipsModelValidations
       end
+    end
+
+    before do
+      # Auto-transfer only runs for recipients who opted in; profiles default
+      # inbox_auto to false, so enable it for the recipient under test.
+      profile = user.profile
+      profile.update_columns(data: profile.data.merge('inbox_auto' => true)) # rubocop:disable Rails/SkipsModelValidations
     end
 
     context 'when exactly one reaction matches and no samples match' do

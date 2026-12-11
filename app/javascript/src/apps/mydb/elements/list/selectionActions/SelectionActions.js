@@ -14,6 +14,9 @@ import SelectionSplitButton from 'src/apps/mydb/elements/list/selectionActions/S
 import SelectionGenerateButton from 'src/apps/mydb/elements/list/selectionActions/SelectionGenerateButton';
 import SelectionExportButton from 'src/apps/mydb/elements/list/selectionActions/SelectionExportButton';
 import { elementNames } from 'src/apps/generic/Utils';
+import PublishBulkModal from 'src/repo/chemrepo/PublishBulkModal';
+
+const isChecked = (selection) => !!selection && (selection.checkedIds.size > 0 || selection.checkedAll);
 
 export default class SelectionActions extends React.Component {
   constructor(props) {
@@ -60,19 +63,23 @@ export default class SelectionActions extends React.Component {
         remove_allowed: false,
         is_top_secret: false,
         hasSel: false,
+        hasPublishSel: false,
         currentCollection
       });
     } else {
       const klassArray = await elementNames(true);
-      const newHasSel = klassArray.some((el) => {
-        return (state[el] && (state[el].checkedIds.size > 0 || state[el].checkedAll));
-      });
+      const newHasSel = klassArray.some((el) => isChecked(state[el]));
       // Only fetch permissions if currentCollection exists and has an id
       if (currentCollection && currentCollection.id) {
         PermissionActions.fetchPermissionStatus(state);
       }
-      const { hasSel } = this.state;
+      const { hasSel, hasPublishSel } = this.state;
       if (newHasSel != hasSel) this.setState({ hasSel: newHasSel });
+      // Chemotion Repository: samples and reactions can be submitted together,
+      // but only one's own: nothing in a collection synced to the user is
+      const newHasPublishSel =
+        !state.isSync && (isChecked(state.sample) || isChecked(state.reaction));
+      if (newHasPublishSel !== hasPublishSel) this.setState({ hasPublishSel: newHasPublishSel });
     }
   }
 
@@ -160,13 +167,18 @@ export default class SelectionActions extends React.Component {
       case 'delete':
         return <SelectionDeleteModal onHide={this.hideModal} />;
 
+      case 'publish':
+        return <PublishBulkModal show onHide={this.hideModal} />;
+
       default:
         return null;
     }
   }
 
   render() {
-    const { currentCollection, sharing_allowed, deletion_allowed, hasSel } = this.state;
+    const {
+      currentCollection, sharing_allowed, deletion_allowed, hasSel, hasPublishSel
+    } = this.state;
     const { is_locked, label } = currentCollection;
     const isAll = is_locked && label === 'All';
     const noSel = !hasSel
@@ -249,6 +261,18 @@ export default class SelectionActions extends React.Component {
           <i className="fa fa-share-alt me-1" aria-hidden="true" />
           <span className="selection-action-text-label">Share</span>
         </Button> */}
+        <Button
+          variant="light"
+          size="sm"
+          id="publish-selection-btn"
+          disabled={!hasPublishSel}
+          onClick={() => this.showModal('publish')}
+          title="Submit the selected samples and reactions for publication"
+          aria-label="Submit for publication"
+        >
+          <i className="fa fa-paper-plane me-1" aria-hidden="true" />
+          <span className="selection-action-text-label">Submit</span>
+        </Button>
         <Button
           variant="light"
           size="sm"

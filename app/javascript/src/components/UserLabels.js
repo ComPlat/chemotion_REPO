@@ -13,6 +13,7 @@ import UserActions from 'src/stores/alt/actions/UserActions';
 import UserStore from 'src/stores/alt/stores/UserStore';
 import { colorOptions } from 'src/components/staticDropdownOptions/options';
 import ColorLabel from 'src/components/common/ColorLabel';
+import readableTextColor from 'src/utilities/colorContrast';
 
 /* eslint-disable camelcase */
 const UserLabel = ({ title, color, access_level }) => (
@@ -20,6 +21,7 @@ const UserLabel = ({ title, color, access_level }) => (
     bg="null"
     style={{
       backgroundColor: color,
+      color: readableTextColor(color),
       borderRadius: access_level === 2 ? '0.25em' : '10px',
     }}
   >
@@ -578,6 +580,7 @@ class SearchUserLabels extends React.Component {
         value={labels.find((l) => l.id === userLabel)}
         onChange={this.handleSelectChange}
         placeholder="Filter by label"
+        aria-label="Filter by label"
         minWidth="100px"
         size={this.props.size}
         styles={styles}

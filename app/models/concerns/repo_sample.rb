@@ -72,11 +72,21 @@ module RepoSample
     tag&.taggable_data&.fetch('user_labels', nil)
   end
 
+  # A new version of a product that came with a new version of its reaction goes through that
+  # reaction: it is submitted and resubmitted with it, never on its own. A product versioned on
+  # its own is tagged replace_in_publication instead and is submitted by itself.
+  def product_of_reaction_version?
+    data = tag&.taggable_data || {}
+    data['previous_version'].present? && data['reaction_id'].present? && !data['replace_in_publication']
+  end
+
   def remove_from_previous_version
     previous_version = self.tag&.taggable_data['previous_version']
     if previous_version
       previous_element = Sample.find_by(id: previous_version['id'])
       previous_element.untag_as_previous_version
+      # drop this element from the versions list of every earlier version
+      previous_element.update_versions_tag if ENV['REPO_VERSIONING'] == 'true'
     end
   end
 

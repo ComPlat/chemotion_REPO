@@ -2272,6 +2272,22 @@ $home-radius-btn:     8px;
     min-height: calc(1.5em + 0.5rem + 2px);
   }
 
+  // Menu items highlight like the navbar links instead of Bootstrap's solid
+  // primary fill.
+  .dropdown-menu {
+    --bs-dropdown-padding-x: 0.35rem;
+    --bs-dropdown-item-border-radius: 6px;
+    --bs-dropdown-link-color: var(--repo-text);
+    --bs-dropdown-link-hover-color: var(--repo-accent);
+    --bs-dropdown-link-hover-bg: #f1f5f9;
+    --bs-dropdown-link-active-color: var(--repo-accent-dark);
+    --bs-dropdown-link-active-bg: var(--repo-accent-soft);
+
+    .dropdown-item {
+      text-decoration: none;
+    }
+  }
+
   .repo-userbar,
   .repo-nav-group {
     position: relative;

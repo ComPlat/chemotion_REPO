@@ -3,7 +3,7 @@ import React from 'react';
 import {
   Table, Button, Modal, Form, Tooltip, OverlayTrigger, Tabs, Tab,
   Nav, NavItem, Alert, Card, Col,
-  Row
+  Row, Pagination
 } from 'react-bootstrap';
 import { AsyncSelect } from 'src/components/common/Select';
 import { CSVReader } from 'react-papaparse';
@@ -12,6 +12,12 @@ import AdminFetcher from 'src/fetchers/AdminFetcher';
 import MessagesFetcher from 'src/fetchers/MessagesFetcher';
 import { selectUserOptionFormater } from 'src/utilities/selectHelper';
 import GenericAdminModal from 'src/apps/admin/generic/GenericAdminModal';
+
+// breathing room below the pagination bar, and the smallest table worth showing on a short window
+const TABLE_BOTTOM_MARGIN = 16;
+const TABLE_MIN_HEIGHT = 200;
+// the API caps per_page at 100, see AdminUserAPI
+const PER_PAGE_OPTIONS = [10, 20, 50, 100];
 
 function MessageAlert({ message, link = null, onHide }) {
   return (
@@ -176,9 +182,14 @@ export default class UserManagement extends React.Component {
       processingSummaryUserFile: '',
       alertMessage: null,
       alertMessageLink: null,
-      filterCriteria: {}
+      filterCriteria: {},
+      page: 1,
+      pages: 1,
+      perPage: 10,
     };
     this.handleFetchUsers = this.handleFetchUsers.bind(this);
+    this.onPaginationSelect = this.onPaginationSelect.bind(this);
+    this.onPerPageSelect = this.onPerPageSelect.bind(this);
     this.handleMsgShow = this.handleMsgShow.bind(this);
     this.handleMsgClose = this.handleMsgClose.bind(this);
     this.handleNewUserShow = this.handleNewUserShow.bind(this);
@@ -197,22 +208,36 @@ export default class UserManagement extends React.Component {
     this.handleDismissAlert = this.handleDismissAlert.bind(this);
     this.handleShowAlert = this.handleShowAlert.bind(this);
     this.tableBodyRef = React.createRef();
+    this.paginationRef = React.createRef();
+    this.updateTableHeight = this.updateTableHeight.bind(this);
   }
 
   componentDidMount() {
     this.handleFetchUsers();
-    // update maxHeight for user table body
-    if (this.tableBodyRef?.current) {
-      // Get the available space
-      const availableSpace = window.innerHeight - this.tableBodyRef.current.getBoundingClientRect().top;
-
-      // Set the max-height dynamically
-      this.tableBodyRef.current.style.maxHeight = `${availableSpace}px`;
-    }
+    this.updateTableHeight();
+    window.addEventListener('resize', this.updateTableHeight);
     return true;
   }
 
+  componentDidUpdate() {
+    // the pagination bar appears once there is more than one page, which changes the space left
+    this.updateTableHeight();
+  }
+
   componentWillUnmount() {
+    clearTimeout(this.filterTimer);
+    window.removeEventListener('resize', this.updateTableHeight);
+  }
+
+  // size the scrollable table to the space left below it, keeping the pagination bar clear of the last row
+  updateTableHeight() {
+    if (!this.tableBodyRef?.current) return;
+
+    const { top } = this.tableBodyRef.current.getBoundingClientRect();
+    const paginationHeight = this.paginationRef?.current?.offsetHeight || 0;
+    const availableSpace = window.innerHeight - top - paginationHeight - TABLE_BOTTOM_MARGIN;
+
+    this.tableBodyRef.current.style.maxHeight = `${Math.max(availableSpace, TABLE_MIN_HEIGHT)}px`;
   }
 
   handleMsgShow() {
@@ -298,13 +323,32 @@ export default class UserManagement extends React.Component {
     this.setState({ showGenericAdminModal: show, user });
   }
 
-  handleFetchUsers() {
-    AdminFetcher.fetchUsers()
+  handleFetchUsers(page = 1) {
+    const { perPage, filterCriteria } = this.state;
+    // guard against a slower earlier request overwriting the newest result
+    this.fetchSequence = (this.fetchSequence || 0) + 1;
+    const sequence = this.fetchSequence;
+    AdminFetcher.fetchUsers(null, page, perPage, filterCriteria)
       .then((result) => {
+        if (sequence !== this.fetchSequence) return;
         this.setState({
-          users: result.users
+          users: result.users,
+          page,
+          pages: result.totalPages,
         });
       });
+  }
+
+  onPaginationSelect(eventKey) {
+    const { pages } = this.state;
+    if (eventKey > 0 && eventKey <= pages) {
+      this.handleFetchUsers(eventKey);
+    }
+  }
+
+  onPerPageSelect(perPage) {
+    // back to the first page, the current page number need not exist at the new size
+    this.setState({ perPage: Number(perPage) }, () => this.handleFetchUsers());
   }
 
   handleEnableDisableAccount(id, lockedAt) {
@@ -536,13 +580,17 @@ export default class UserManagement extends React.Component {
     return true;
   };
 
+  // text filters are debounced, the server is queried once the admin stops typing
   updateFilter = (key, value) => {
     this.setState((prevState) => ({
       filterCriteria: {
         ...prevState.filterCriteria,
         [key]: value
       }
-    }));
+    }), () => {
+      clearTimeout(this.filterTimer);
+      this.filterTimer = setTimeout(() => this.handleFetchUsers(), 300);
+    });
   };
 
   updateUser(params, message = null) {
@@ -585,7 +633,7 @@ export default class UserManagement extends React.Component {
         ...prevState.filterCriteria,
         [field]: value
       }
-    }));
+    }), () => this.handleFetchUsers());
   }
 
   createNewUserFromFile(newUser) {
@@ -761,6 +809,59 @@ export default class UserManagement extends React.Component {
         this.handleShowAlert('An error occured: Try again later or contact your system administrator if it persists.');
       }
     }
+  }
+
+  pagination() {
+    const { page, pages } = this.state;
+    if (pages <= 1) return null;
+    const items = [];
+    const minPage = Math.max(page - 2, 1);
+    const maxPage = Math.min(minPage + 4, pages);
+    items.push(<Pagination.First key="first-page" onClick={() => this.onPaginationSelect(1)} />);
+    if (page > 1) {
+      items.push(<Pagination.Prev key="previous-page" onClick={() => this.onPaginationSelect(page - 1)} />);
+    }
+    for (let tpage = minPage; tpage <= maxPage; tpage += 1) {
+      items.push((
+        <Pagination.Item
+          key={`${tpage}-page`}
+          active={tpage === page}
+          onClick={() => this.onPaginationSelect(tpage)}
+        >
+          {tpage}
+        </Pagination.Item>
+      ));
+    }
+    if (pages > maxPage) {
+      items.push(<Pagination.Ellipsis key="ellipsis-page" />);
+    }
+    if (page !== pages) {
+      items.push(<Pagination.Next key="next-page" onClick={() => this.onPaginationSelect(page + 1)} />);
+    }
+    items.push(<Pagination.Last key="last-page" onClick={() => this.onPaginationSelect(pages)} />);
+
+    return <Pagination className="mb-0">{items}</Pagination>;
+  }
+
+  perPageSelect() {
+    const { perPage } = this.state;
+    return (
+      <div className="d-flex align-items-center gap-2">
+        <Form.Label htmlFor="per-page-select" className="mb-0 text-nowrap">
+          Rows per page
+        </Form.Label>
+        <Form.Select
+          id="per-page-select"
+          className="w-auto"
+          value={perPage}
+          onChange={(e) => this.onPerPageSelect(e.target.value)}
+        >
+          {PER_PAGE_OPTIONS.map((option) => (
+            <option key={option} value={option}>{option}</option>
+          ))}
+        </Form.Select>
+      </div>
+    );
   }
 
   renderMessageModal() {
@@ -1396,18 +1497,8 @@ export default class UserManagement extends React.Component {
       return <span />;
     };/* eslint-enable camelcase */
 
-    const { users, filterCriteria } = this.state;
-
-    // filtering logic
-    const filteredUsers = users.filter((user) => Object.keys(filterCriteria).every((key) => {
-      // skip if filter field is empty
-      if (!filterCriteria[key]) return true;
-      // special case for dropdowns
-      if (key === 'account_active' || key === 'locked_at' || key === 'type') {
-        return filterCriteria[key] === (user[key] ? 'true' : 'false') || filterCriteria[key] === user[key];
-      }
-      return String(user[key]).toLowerCase().includes(String(filterCriteria[key]).toLowerCase());
-    }));
+    // users are already filtered and paginated by the API
+    const { users } = this.state;
 
     const tcolumn = (
       <thead className="bg-gray-200">
@@ -1439,7 +1530,7 @@ export default class UserManagement extends React.Component {
               <Col xs={5}>
                 <Form.Select
                   aria-label="Filter Locked-Unlocked"
-                  onChange={(e) => this.updateDropdownFilter('locked_at', e.target.value)}
+                  onChange={(e) => this.updateDropdownFilter('locked', e.target.value)}
                 >
                   <option value="">Locked & Unlocked</option>
                   <option value="true">Locked</option>
@@ -1486,7 +1577,7 @@ export default class UserManagement extends React.Component {
       </thead>
     );
 
-    const tbody = filteredUsers.map((g, idx) => (
+    const tbody = users.map((g, idx) => (
       <tr key={`row_${g.id}`} className="align-middle">
         <td className="py-3">
           {idx + 1}
@@ -1668,13 +1759,17 @@ export default class UserManagement extends React.Component {
             </Button>
           </Card.Body>
         </Card>
-        <div ref={this.tableBodyRef}>
+        <div ref={this.tableBodyRef} className="overflow-auto">
           <Table responsive className="table border">
             {tcolumn}
             <tbody>
               {tbody}
             </tbody>
           </Table>
+        </div>
+        <div ref={this.paginationRef} className="d-flex align-items-center gap-3 py-2">
+          {this.perPageSelect()}
+          {this.pagination()}
         </div>
         {this.renderMessageModal()}
         {this.renderNewUserModal()}

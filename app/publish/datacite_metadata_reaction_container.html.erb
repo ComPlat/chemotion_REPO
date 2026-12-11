@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <resource xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="http://datacite.org/schema/kernel-4" xsi:schemaLocation="http://datacite.org/schema/kernel-4 https://schema.datacite.org/meta/kernel-4/metadata.xsd">
-  <identifier identifierType="DOI">https://dx.doi.org/<%= "#{dois[:analysis][:DOI]}"%></identifier>
+  <identifier identifierType="DOI">https://dx.doi.org/<%= "#{concept_doi || dois[:analysis][:DOI]}"%></identifier>
   <creators>
     <% pub_tag['creators'].each do |creator| %>
     <creator>
@@ -27,7 +27,7 @@
     <title titleType="AlternativeTitle"><%= parent_element.doi.inchikey %></title>
   </titles>
   <% config = publisher_config %>
-  <%= render_publisher(config) %>
+  <%== render_publisher(config) %>
   <publicationYear><%= pub.published_at&.strftime("%Y") || Time.now.strftime("%Y") %></publicationYear>
   <% if pub_tag['contributors'].present? %>
   <contributors>
@@ -54,26 +54,18 @@
     </contributor>
   </contributors>
   <% end %>
-  <dates>
-    <date dateType="Submitted"><%= pub.created_at %></date>
-    <date dateType="Accepted"><%= pub.accepted_at %></date>
-  </dates>
-  <subjects>
-    <subject>Chemistry</subject>
-  </subjects>
+  <%== render_dates(pub) %>
+  <%== render_subjects('Chemistry') %>
   <language>en</language>
   <resourceType resourceTypeGeneral="Dataset">Dataset</resourceType>
   <version>1</version>
-  <% if rights[:rightsIdentifier].present? %>
-  <rightsList>
-    <rights xml:lang="en-US" schemeURI="<%= rights[:schemeURI] %>" rightsIdentifierScheme="<%= rights[:rightsIdentifierScheme] %>" rightsIdentifier="<%= rights[:rightsIdentifier] %>" rightsURI="<%= rights[:rightsURI] %>"><%= rights[:rightsName] %></rights>
-  </rightsList>
-  <% end %>
+  <%== render_rights(rights) %>
+  <%== render_formats(pub) %>
   <descriptions>
     <description xml:lang="en-US" descriptionType="Abstract">
       dataset for <%= (element.extended_metadata['kind'] || '').split('|').pop %><br />
       <%= element.extended_metadata['description'] %>
-      <%= REXML::Text.new(Nokogiri::HTML( Chemotion::QuillToHtml.new.convert(element.extended_metadata['content'])).text, false, nil, false).to_s %>
+      <%= Nokogiri::HTML( Chemotion::QuillToHtml.convert(element.extended_metadata['content'])).text %>
     </description>
   </descriptions>
   <relatedIdentifiers>

@@ -1,17 +1,41 @@
-import React, { Component } from 'react';
-import { Col, Row, Container, Button } from 'react-bootstrap';
-import { orderBy, slice } from 'lodash';
+import React, { Component, useState } from 'react';
+import PropTypes from 'prop-types';
+import { Container, Button } from 'react-bootstrap';
+import { orderBy, slice, groupBy } from 'lodash';
+import moment from 'moment';
 import PublicActions from 'src/repo/actions/PublicActions';
 import PublicStore from 'src/repo/stores/PublicStore';
 import ArticleFetcher from 'src/repo/fetchers/ArticleFetcher';
 import { DateFormatYMDLong } from 'src/repo/repoHome/RepoCommon';
 import BackSoonPage from 'src/repo/chemrepo/BackSoonPage';
 
-const FALLBACK_COVER = '/images/repo/news_cover.png';
+const PAGE_SIZE = 6;
 
-const coverUrl = (article) => {
-  if (article && article.cover_image) return `/newsroom/${article.cover_image}`;
-  return FALLBACK_COVER;
+const articleShape = PropTypes.shape({
+  key: PropTypes.string,
+  title: PropTypes.string,
+  firstParagraph: PropTypes.string,
+  cover_image: PropTypes.string,
+  creator_name: PropTypes.string,
+  published_at: PropTypes.string,
+  created_at: PropTypes.string,
+});
+
+// Articles without a cover (or with one that 404s) render text-only rather than
+// a broken image; the caller drops the media box when this returns null.
+const Cover = ({ article, className }) => {
+  const [broken, setBroken] = useState(false);
+  if (!article.cover_image || broken) return null;
+  return (
+    <div className={className}>
+      <img
+        src={`/newsroom/${article.cover_image}`}
+        alt=""
+        loading="lazy"
+        onError={() => setBroken(true)}
+      />
+    </div>
+  );
 };
 
 const articleDate = article => (
@@ -86,9 +110,7 @@ const articleNavProps = (article) => {
 
 const FeaturedArticle = ({ article, isEditor }) => (
   <article className="bbc-featured bbc-clickable" {...articleNavProps(article)}>
-    <div className="bbc-featured-media">
-      <img src={coverUrl(article)} alt="" />
-    </div>
+    <Cover article={article} className="bbc-featured-media" />
     <div className="bbc-featured-body">
       <div className="bbc-tag-row">
         <CategoryTag label="Featured" />
@@ -106,17 +128,15 @@ const FeaturedArticle = ({ article, isEditor }) => (
 );
 
 const NewsItem = ({ article, isEditor }) => (
-  <article className="bbc-item bbc-clickable" {...articleNavProps(article)}>
-    <div className="bbc-item-media">
-      <img src={coverUrl(article)} alt="" loading="lazy" />
-    </div>
-    <div className="bbc-item-body">
+  <article className="bbc-row bbc-clickable" {...articleNavProps(article)}>
+    <Cover article={article} className="bbc-row-media" />
+    <div className="bbc-row-body">
       <div className="bbc-tag-row">
         <CategoryTag />
         <DraftTag article={article} isEditor={isEditor} />
       </div>
-      <h3 className="bbc-item-title">{article.title}</h3>
-      <p className="bbc-item-excerpt">{article.firstParagraph}…</p>
+      <h3 className="bbc-row-title">{article.title}</h3>
+      <p className="bbc-row-excerpt">{article.firstParagraph}…</p>
       <Meta article={article} />
       <div className="bbc-actions">
         <ReadCue />
@@ -126,22 +146,57 @@ const NewsItem = ({ article, isEditor }) => (
   </article>
 );
 
-const NewsGrid = ({ articles, isEditor }) => {
+const NewsList = ({ articles, isEditor }) => {
   if (!articles.length) return null;
   return (
-    <section className="bbc-grid">
-      <header className="bbc-section-header">
-        <h2>More stories</h2>
-      </header>
-      <Row className="g-3">
-        {articles.map(article => (
-          <Col key={`news_col_${article.key}`} lg={3} md={4} sm={6} xs={12}>
-            <NewsItem article={article} isEditor={isEditor} />
-          </Col>
-        ))}
-      </Row>
-    </section>
+    <div className="bbc-list">
+      {articles.map(article => (
+        <NewsItem key={`news_row_${article.key}`} article={article} isEditor={isEditor} />
+      ))}
+    </div>
   );
+};
+
+const monthKey = (article) => {
+  const date =
+    article.published_at && article.published_at !== ''
+      ? article.published_at
+      : article.created_at;
+  return moment(date).format('YYYY-MM');
+};
+
+const NewsTimeline = ({ articles, isEditor }) => {
+  if (!articles.length) return null;
+  const grouped = groupBy(articles, monthKey);
+  return (
+    <div className="bbc-timeline">
+      {Object.keys(grouped).map((key) => (
+        <section key={key} className="bbc-timeline-month">
+          <header className="bbc-month-header">
+            <h2>{moment(key, 'YYYY-MM').format('MMMM YYYY')}</h2>
+          </header>
+          <NewsList articles={grouped[key]} isEditor={isEditor} />
+        </section>
+      ))}
+    </div>
+  );
+};
+
+NewsTimeline.propTypes = {
+  articles: PropTypes.arrayOf(articleShape).isRequired,
+  isEditor: PropTypes.bool.isRequired,
+};
+
+const ShowMoreButton = ({ onClick }) => (
+  <div className="bbc-show-more">
+    <Button variant="outline-secondary" onClick={onClick}>
+      Show more
+    </Button>
+  </div>
+);
+
+ShowMoreButton.propTypes = {
+  onClick: PropTypes.func.isRequired,
 };
 
 const EmptyState = () => (
@@ -156,9 +211,11 @@ export default class RepoNewsroom extends Component {
     this.state = {
       articles: PublicStore.getState().articles || [],
       isEditor: false,
+      visibleCount: PAGE_SIZE,
     };
     this.onChange = this.onChange.bind(this);
     this.initial = this.initial.bind(this);
+    this.showMore = this.showMore.bind(this);
   }
 
   componentDidMount() {
@@ -182,8 +239,12 @@ export default class RepoNewsroom extends Component {
     });
   }
 
+  showMore() {
+    this.setState((prev) => ({ visibleCount: prev.visibleCount + PAGE_SIZE }));
+  }
+
   render() {
-    const { isEditor } = this.state;
+    const { isEditor, visibleCount } = this.state;
     let { articles } = this.state;
 
     articles = isEditor
@@ -196,28 +257,30 @@ export default class RepoNewsroom extends Component {
     );
 
     const hasArticles = articles.length > 0;
+    const remainingArticles = slice(articles, 1);
+    const visibleArticles = slice(remainingArticles, 0, visibleCount);
+    const hasMore = visibleCount < remainingArticles.length;
 
     return (
       <div className="bbc-newsroom">
         <div className="bbc-bar" aria-hidden="true" />
         <Container fluid className="bbc-container">
-          <Row className="justify-content-center">
-            <Col lg={11} xl={10} xxl={9}>
-              <header className="bbc-masthead">
-                <h1>Newsroom</h1>
-                <p>Announcements, releases and updates from the Chemotion Repository.</p>
-              </header>
+          <div className="bbc-page">
+            <header className="bbc-masthead">
+              <h1>Newsroom</h1>
+              <p>Announcements, releases and updates from the Chemotion Repository.</p>
+            </header>
 
-              {hasArticles ? (
-                <>
-                  <FeaturedArticle article={articles[0]} isEditor={isEditor} />
-                  <NewsGrid articles={slice(articles, 1)} isEditor={isEditor} />
-                </>
-              ) : (
-                <EmptyState />
-              )}
-            </Col>
-          </Row>
+            {hasArticles ? (
+              <>
+                <FeaturedArticle article={articles[0]} isEditor={isEditor} />
+                <NewsTimeline articles={visibleArticles} isEditor={isEditor} />
+                {hasMore && <ShowMoreButton onClick={this.showMore} />}
+              </>
+            ) : (
+              <EmptyState />
+            )}
+          </div>
         </Container>
       </div>
     );

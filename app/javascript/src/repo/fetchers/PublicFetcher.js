@@ -39,41 +39,14 @@ export default class PublicFetcher {
       paramAdvValue = '';
     }
     const listType = params.listType || RepoNavListTypes.SAMPLE;
-    const isArchive = listType === RepoNavListTypes.MOLECULE_ARCHIVE;
-    const qParam = params.q ? `&q=${encodeURIComponent(params.q)}` : '';
-    const structureParam = params.structureQuery
-      ? `&structure_query=${encodeURIComponent(params.structureQuery)}&structure_match=${params.structureMatch || 'sub'}`
-      : '';
-    const sortParam = params.sort ? `&sort=${encodeURIComponent(params.sort)}` : '';
-    const arrayParam = (key, values) => ((values && values.length)
-      ? values.map((v) => `&${key}[]=${encodeURIComponent(v)}`).join('')
-      : '');
-    const archiveYearsParam = arrayParam('archive_years', params.archiveYears);
-    const archiveProvidersParam = arrayParam('archive_providers', params.archiveProviders);
-    const archiveGroupsParam = arrayParam('archive_groups', params.archiveGroups);
-    const archiveHasAnalysesParam = arrayParam('archive_has_analyses', params.archiveHasAnalyses);
-    const archiveEmbargoesParam = arrayParam('archive_embargoes', params.archiveEmbargoes);
-    const archiveSearchParams = isArchive
-      ? `${qParam}${structureParam}${sortParam}${archiveYearsParam}${archiveProvidersParam}${archiveGroupsParam}${archiveHasAnalysesParam}${archiveEmbargoesParam}`
-      : '';
-    const baseUrl = isArchive
-      ? '/api/v1/repo_compound_search/molecules.json'
-      : '/api/v1/public/molecules.json';
-    const reqXvialParam = isArchive ? '' : `&req_xvial=${listType === RepoNavListTypes.MOLECULE_ARCHIVE}`;
-    const api = `${baseUrl}?page=${page}&per_page=${perPage}&adv_flag=${advFlag}${paramAdvType}${paramAdvValue}${reqXvialParam}${archiveSearchParams}`;
+    const api = `/api/v1/public/molecules.json?page=${page}&per_page=${perPage}&adv_flag=${advFlag}${paramAdvType}${paramAdvValue}&req_xvial=${
+      listType === RepoNavListTypes.MOLECULE_ARCHIVE
+    }`;
     return fetch(api, { credentials: 'same-origin' })
       .then(response => {
         if (!response.ok) throw new Error(response.statusText);
         return response.json().then(json => {
           if (!json?.molecules) throw new Error('Invalid response');
-          const rawFacets = json.facets || null;
-          const archiveFacets = rawFacets ? {
-            years: rawFacets.years || [],
-            providers: rawFacets.providers || [],
-            groups: rawFacets.groups || [],
-            hasAnalyses: rawFacets.hasAnalyses || rawFacets.has_analyses || [],
-            embargoes: rawFacets.embargoes || [],
-          } : null;
           return {
             molecules: json.molecules.map(m => new Molecule(m)),
             page: parseInt(response.headers.get('X-Page')),
@@ -81,7 +54,6 @@ export default class PublicFetcher {
             perPage: parseInt(response.headers.get('X-Per-Page')),
             totalElements: parseInt(response.headers.get('X-Total'), 10) || 0,
             listType,
-            archiveFacets,
           };
         });
       })
@@ -206,6 +178,17 @@ export default class PublicFetcher {
         console.log(errorMessage);
       });
     return promise;
+  }
+
+  static getHandlerUrl(attID, type) {
+    const queryParams = new URLSearchParams({ attID, type }).toString();
+    return fetch(`/api/v1/public/third_party_apps/url?${queryParams}`, {
+      credentials: 'same-origin',
+    })
+      .then(response => response.json())
+      .catch(errorMessage => {
+        console.log(errorMessage);
+      });
   }
 
   static searchPublicMolecules(params = {}) {
@@ -597,6 +580,42 @@ export default class PublicFetcher {
     window.open(api, '_blank');
   }
 
+  // Fetch the ChemDCAT-AP JSON-LD payload. Unlike getRDF this rejects on a
+  // non-OK response so the caller can render the server's reason: the API
+  // answers 422 with { error: ... } for unsupported element types. Takes the
+  // publication id, not the element id.
+  static getChemDcat(publicationId) {
+    const api = `/api/v1/public/metadata/chemdcat?publication_id=${publicationId}`;
+
+    return fetch(api, {
+      credentials: 'same-origin',
+    }).then((response) => {
+      if (response.ok) {
+        return response.json();
+      }
+      // A 5xx may answer with an HTML error page, so tolerate a non-JSON body.
+      return response
+        .json()
+        .catch(() => ({}))
+        .then((body) => {
+          throw new Error(
+            `HTTP ${response.status}: ${body.error || response.statusText}`,
+          );
+        });
+    });
+  }
+
+  // ChemDCAT-AP downloads live on dedicated routes rather than behind the
+  // rdf_format parameter used by downloadRDF.
+  static downloadChemDcat(format, publicationId) {
+    const route =
+      format === 'turtle' ? 'download_chemdcat_turtle' : 'download_chemdcat';
+    window.open(
+      `/api/v1/public/metadata/${route}?publication_id=${publicationId}`,
+      '_blank',
+    );
+  }
+
   static convertMolfile(params) {
     const abortController = new AbortController();
     const timeoutId = setTimeout(() => {
@@ -671,17 +690,15 @@ export default class PublicFetcher {
     })
       .then((response) => {
         if (!response.ok) {
-          throw new Error(`HTTP error ${response.status}`);
+          throw new Error(`HTTP error ${response.status} for attachment ${attId}`);
         }
         return response.blob();
       })
       .then((blob) => ({
         type: blob.type,
         data: URL.createObjectURL(blob),
-      }))
-      .catch((error) => {
-        console.error('Failed to fetch public image attachment:', error);
-      });
+        blob,
+      }));
   }
 
   // Use in REPO

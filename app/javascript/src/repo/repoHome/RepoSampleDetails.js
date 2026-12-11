@@ -9,7 +9,8 @@ import ReviewActions from 'src/repo/actions/ReviewActions';
 import RepoReviewButtonBar from 'src/repo/repoHome/RepoReviewButtonBar';
 import RepoSample from 'src/repo/repoHome/RepoSample';
 import RepoConst from 'src/repo/chemrepo/common/RepoConst';
-import NMRiumDisplayer from 'src/components/nmriumWrapper/NMRiumDisplayer';
+import RepoSpectraViewers from 'src/repo/chemrepo/common/RepoSpectraViewers';
+import Sample from 'src/models/Sample';
 import { getFormattedISODate } from 'src/repo/chemrepo/date-utils';
 
 // Collapsible wrapper for one published sample. Collapsed by default so the
@@ -137,18 +138,20 @@ export default class RepoSampleDetails extends Component {
     let pubData = {};
     let tagData = {};
     let { sample } = element;
-    let hasXvial = false;
     if (isPublished) {
       samples = element.published_samples;
       sample = samples.find(x => x !== undefined) || {};
       sample.id = sample.sample_id;
-      hasXvial = samples.filter(s => s !== undefined && s.xvial && s.xvial !== '').length > 0;
     } else {
       samples.push(element.sample);
       pubData = element.publication;
     }
+    const hasXvial = samples.some(s => s && s.xvial && s.xvial !== '');
 
     tagData = (pubData?.taggable_data) || {};
+    // The panels below each build their own sample object; keep them so the
+    // shared spectra viewers can resolve whichever one was clicked.
+    const panelSamples = [];
     const details = (samples || []).map((s, idx) => {
       // only display the active version
       if (isEmpty(review) && !s.show) {
@@ -210,7 +213,10 @@ export default class RepoSampleDetails extends Component {
         zip_download_url: s.zip_download_url || '',
         chemotion_zip_url: s.chemotion_zip_url || '',
         fundingReferences: s.fundingReferences || [],
+        sample_type: s.sample_type,
+        components: s.components || [],
       };
+      panelSamples.push(el);
 
       // Match the CRS id shown inside the sample (ChemotionId uses pubData.id).
       const crsId = s.pub_id || pubData.id;
@@ -274,12 +280,14 @@ export default class RepoSampleDetails extends Component {
           <div>
             {details}
           </div>
-          <NMRiumDisplayer
-            sample={element}
-            handleSampleChanged={() => {}}
-            handleSubmit={() => {}}
-            readOnly
-          />
+          {/* Embedded in the ELN review-comment pane the surrounding view
+              already mounts the shared spectra/NMRium modals. */}
+          {!this.props.embedded && (
+            <RepoSpectraViewers
+              element={panelSamples[0] ? new Sample(panelSamples[0]) : null}
+              samples={panelSamples}
+            />
+          )}
         </Card.Body>
       </Card>
     );
@@ -297,6 +305,9 @@ RepoSampleDetails.propTypes = {
   canClose: PropTypes.bool,
   buttons: PropTypes.arrayOf(PropTypes.string),
   onReviewUpdate: PropTypes.func,
+  // Rendered inside another element view (the MyDB review-comment pane), which
+  // already owns the shared spectra/NMRium modals.
+  embedded: PropTypes.bool,
 };
 
 RepoSampleDetails.defaultProps = {
@@ -309,4 +320,5 @@ RepoSampleDetails.defaultProps = {
   canClose: true,
   buttons: ['Decline', 'Comments', 'Review', 'Submit', 'Accept', 'Revert'],
   onReviewUpdate: () => {},
+  embedded: false,
 };

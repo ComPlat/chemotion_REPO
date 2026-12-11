@@ -1,7 +1,11 @@
 default: &default
   adapter: postgresql
   encoding: unicode
-  pool: 5
+  # Must be >= RAILS_MAX_THREADS in config/puma.rb: a request holds one
+  # connection for its whole duration, so a smaller pool turns a slow request
+  # into ActiveRecord::ConnectionTimeoutError. The pool is per process, so
+  # WEB_CONCURRENCY (Puma workers) does not need to be counted in here.
+  pool: <%= ENV.fetch('RAILS_MAX_THREADS') { 5 } %>
   timeout: 5000
 
 development:

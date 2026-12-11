@@ -10,7 +10,9 @@ const StateLabel = state => {
       [RepoConst.P_STATE.ACCEPTED]: 'success',
     }[state] || 'secondary';
 
-  return <Badge bg={stateStyle}>{state}</Badge>;
+  // Bootstrap's warning, info and success colours are too light for white text.
+  const text = ['warning', 'info', 'success'].includes(stateStyle) ? 'dark' : undefined;
+  return <Badge bg={stateStyle} text={text}>{state}</Badge>;
 };
 
 const StateLabelDetail = ({ state }) => {

@@ -1,8 +1,16 @@
 !!!
-%html
+%html{ lang: 'en' }
   %head
     %meta{:content => "text/html; charset=UTF-8", "http-equiv" => "Content-Type"}/
-    %title #{ENV['APPLICATION_TITLE'].presence || 'Chemotion'}
+    -# Sentry frontend config, read from ENV at request time (dotenv-rails loads
+    -# .env) rather than baked into the bundle by webpack: the frontend build
+    -# never sees .env, and this way changing it needs no webpack rebuild.
+    -# Declared before javascript_pack_tag so it is parsed before any script
+    -# runs. Leave the DSN unset to disable Sentry.
+    %meta{ name: 'sentry-frontend-dsn', content: ENV['SENTRY_FRONTEND_DSN'] }/
+    %meta{ name: 'sentry-frontend-sample-rate', content: ENV['SENTRY_FRONTEND_SAMPLE_RATE'] }/
+    %title= @landing_page&.title || ENV['APPLICATION_TITLE'].presence || 'Chemotion'
+    = render 'pages/landing_meta', page: @landing_page if @landing_page
     = stylesheet_link_tag    'application', media: 'all'
     = javascript_tag nonce: content_security_policy_nonce do
       window.APP_VERSION = #{Chemotion::Application.config.version.to_json.html_safe};

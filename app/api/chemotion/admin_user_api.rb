@@ -4,15 +4,57 @@
 module Chemotion
   # desc: AdminUserApi class to manage the users and their roles
   class AdminUserAPI < Grape::API
+    include Grape::Kaminari
+
     resource :admin do
       before { error!('401 Unauthorized', 401) unless current_user.is_a?(Admin) }
 
       # users resource for admin - CRUD + specific actions
       namespace :users do
+        helpers do
+          # ILIKE '%value%' on a column (or SQL expression), skipped when the filter is blank
+          def filter_by_substring(users, expression, value)
+            return users if value.blank?
+
+            users.where("#{expression} ILIKE ?", "%#{ActiveRecord::Base.sanitize_sql_like(value)}%")
+          end
+
+          # account_active is nullable: a NULL account counts as inactive, as it does in the UI
+          def filter_by_account_active(users, active)
+            return users if active.nil?
+
+            active ? users.where(account_active: true) : users.where('account_active IS NOT TRUE')
+          end
+
+          def filter_by_locked(users, locked)
+            return users if locked.nil?
+
+            locked ? users.where.not(locked_at: nil) : users.where(locked_at: nil)
+          end
+
+          def filter_users(users)
+            users = filter_by_substring(users, "CONCAT(first_name, ' ', last_name)", params[:name])
+            users = filter_by_substring(users, 'name_abbreviation', params[:initials])
+            users = filter_by_substring(users, 'email', params[:email])
+            users = users.where(type: params[:type]) if params[:type].present?
+            users = filter_by_account_active(users, params[:account_active])
+            filter_by_locked(users, params[:locked])
+          end
+        end
+
         desc 'Find all users'
+        params do
+          optional :name, type: String, desc: 'filter on first name, last name or full name'
+          optional :initials, type: String, desc: 'filter on name abbreviation'
+          optional :email, type: String, desc: 'filter on email'
+          optional :type, type: String, desc: 'filter on user type'
+          optional :account_active, type: Boolean, desc: 'filter on active accounts'
+          optional :locked, type: Boolean, desc: 'filter on locked accounts'
+        end
+        paginate per_page: 10, offset: 0, max_per_page: 100
         get do
-          users = User.includes(:profile).order(type: :desc, id: :asc)
-          present users, with: Entities::UserEntity, root: 'users'
+          users = filter_users(User.includes(:profile)).order(type: :desc, id: :asc)
+          present paginate(users), with: Entities::UserEntity, root: 'users'
         end
 
         desc 'Find top (5) matched user by name and by type'

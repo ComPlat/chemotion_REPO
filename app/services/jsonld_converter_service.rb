@@ -15,11 +15,19 @@ class JsonldConverterService
     jsonld_data = get_jsonld_data(publication)
     JsonldToTurtle::Converter.convert(jsonld_data, format: format)
   rescue StandardError => e
-    Rails.logger.error "Error converting #{publication.element_type.downcase} publication #{publication.id}: #{e.message}"
+    Rails.logger.error "Error converting #{publication_label(publication)}: #{e.message}"
     raise
   end
 
   private
+
+  # Describes a publication for a log line. The rescue blocks below report failures of
+  # validate_publication, which include a nil publication -- so this must not dereference.
+  def self.publication_label(publication)
+    return 'nil publication' if publication.nil?
+
+    "#{publication.element_type.to_s.downcase} publication #{publication.id}"
+  end
 
   # Validate the publication object
   def self.validate_publication(publication)
@@ -86,10 +94,10 @@ class JsonldConverterService
     Rails.logger.info "Saved #{format} format for #{publication.element_type.downcase} publication #{publication.id} to: #{target_path}"
     target_path
   rescue IOError => e
-    Rails.logger.error "File operation failed for publication #{publication.id}: #{e.message}"
+    Rails.logger.error "File operation failed for #{publication_label(publication)}: #{e.message}"
     raise
   rescue StandardError => e
-    Rails.logger.error "Error saving converted data for publication #{publication.id}: #{e.message}"
+    Rails.logger.error "Error saving converted data for #{publication_label(publication)}: #{e.message}"
     raise
   end
 
@@ -135,7 +143,7 @@ class JsonldConverterService
     jsonld_data = get_jsonld_data(publication)
     JsonldToTurtle::Converter.validate_jsonld(jsonld_data)
   rescue StandardError => e
-    Rails.logger.error "Error validating JSON-LD for #{publication.element_type.downcase} publication #{publication.id}: #{e.message}"
+    Rails.logger.error "Error validating JSON-LD for #{publication_label(publication)}: #{e.message}"
     false
   end
 
@@ -146,8 +154,9 @@ class JsonldConverterService
     jsonld_data = get_jsonld_data(publication)
     JsonldToTurtle::Converter.get_statistics(jsonld_data)
   rescue StandardError => e
-    Rails.logger.error "Error getting statistics for #{publication.element_type.downcase} publication #{publication.id}: #{e.message}"
-    {}
+    Rails.logger.error "Error getting statistics for #{publication_label(publication)}: #{e.message}"
+    # Callers branch on stats[:error]; an empty hash loses the reason.
+    { error: e.message }
   end
 
 

@@ -44,7 +44,7 @@ const RorIcon = ({ rorId }) => {
       onClick={(e) => e.stopPropagation()}
     >
       <img
-        src="/images/ror-icon-rgb.svg"
+        src="/logos/ror-icon-rgb.svg"
         alt="ROR"
         style={rorIconStyles.rorIcon}
       />
@@ -81,7 +81,7 @@ export default class AuthorModal extends Component {
   componentDidMount() {
     CollaboratorFetcher.fetchMyCollaborations()
       .then((result) => {
-        if (result.authors && result.authors.length > 0) {
+        if (result?.authors?.length > 0) {
           this.setState({ authors: sortList(result.authors) });
         } else {
           this.setState({

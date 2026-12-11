@@ -130,6 +130,8 @@ module Chemotion
           detail_levels: dl,
           params: params[:selection][:advanced_params],
         ).filter!
+        # every filter was rejected: no model to search
+        return Sample.none if conditions[:model_name].blank?
 
         query_cond = conditions[:value].present? ? [conditions[:query]] + conditions[:value] : conditions[:query]
         scope = conditions[:model_name].by_collection_id(c_id.to_i)
@@ -449,7 +451,7 @@ module Chemotion
                .joins(:molecule)
                .order(Arel.sql("LENGTH(SUBSTRING(molecules.sum_formular, 'C\\d+'))"))
                .order('molecules.sum_formular')
-        elsif search_by_method.start_with?('element_short_label_')
+        elsif search_by_method&.start_with?('element_short_label_')
           klass = Labimotion::ElementKlass.find_by(name: search_by_method.sub('element_short_label_', ''))
           return Labimotion::Element.by_collection_id(c_id).by_klass_id_short_label(klass.id, arg)
         end
@@ -578,7 +580,10 @@ module Chemotion
           use :search_params
         end
 
+        # Open to guests only for is_public, the Repository search. Without it
+        # results are serialized MyDB-style, which needs a user (see :structure).
         after_validation do
+          authenticate! unless params[:is_public]
           set_var
         end
 
@@ -601,7 +606,11 @@ module Chemotion
           use :search_params
         end
 
+        # MyDB-only: serialization goes through ElementDetailLevelCalculator, which
+        # needs a user. /search/ is a public prefix, so guests (expired ELN sessions,
+        # bots) would otherwise get a 500. The Repository UI searches via /search/all.
         after_validation do
+          authenticate!
           set_var
         end
 
@@ -622,6 +631,7 @@ module Chemotion
         end
 
         after_validation do
+          authenticate!
           set_var
         end
 
@@ -657,6 +667,7 @@ module Chemotion
         end
 
         after_validation do
+          authenticate!
           set_var
         end
 

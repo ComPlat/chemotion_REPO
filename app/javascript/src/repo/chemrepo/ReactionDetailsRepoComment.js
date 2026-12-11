@@ -37,6 +37,7 @@ export default class ReactionDetailsRepoComment extends Component {
       (
         <RepoReactionDetails
           reaction={reaction}
+          embedded
           canComment
           review_info={review_info}
           onReviewUpdate={this.handleReviewUpdate}

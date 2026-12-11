@@ -48,4 +48,32 @@ describe Chemotion::PublicAPI do
       end
     end
   end
+
+  describe 'GET /api/v1/public/download' do
+    before { get('/api/v1/public/download', params: { token: token }) }
+
+    context 'when the token is missing' do
+      let(:token) { nil }
+
+      it 'responds 401' do
+        expect(response).to have_http_status :unauthorized
+      end
+    end
+
+    context 'when the token is malformed' do
+      let(:token) { 'not-a-jwt' }
+
+      it 'responds 401 instead of raising' do
+        expect(response).to have_http_status :unauthorized
+      end
+    end
+
+    context 'when the token has expired' do
+      let(:token) { JsonWebToken.encode({ att_id: 1, user_id: 1 }, 1.day.ago) }
+
+      it 'responds 401 instead of raising' do
+        expect(response).to have_http_status :unauthorized
+      end
+    end
+  end
 end

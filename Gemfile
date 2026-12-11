@@ -64,7 +64,8 @@ gem 'jwt'
 gem 'kaminari'
 gem 'kaminari-grape'
 
-gem 'labimotion', '2.1.1'
+gem 'labimotion', '2.2.1'
+
 gem 'logidze'
 
 gem 'mimemagic', '0.3.10'
@@ -97,6 +98,7 @@ gem 'puma', '< 6.0.0'
 gem 'pundit'
 
 gem 'rack'
+gem 'rack-attack'
 gem 'rack-cors', require: 'rack/cors'
 gem 'rails', '~> 6.1.7.7'
 gem 'rinchi-gem', git: 'https://github.com/ComPlat/rinchi-gem.git', branch: 'main'
@@ -197,6 +199,8 @@ group :test do
   gem 'rspec-repeat'
 
   gem 'shoulda-matchers'
+
+  gem 'test-prof' # let_it_be: build heavy fixtures once per group instead of per example
 
   gem 'simplecov', require: false
   gem 'simplecov-lcov', require: false

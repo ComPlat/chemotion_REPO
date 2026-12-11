@@ -14,7 +14,7 @@ export default class LiteraturesFetcher {
       .then((json) => json.literatures)
       .then((literatures) => literatures.map((literature) => new Literature(literature)))
       .then((lits) => lits.reduce((acc, l) => acc.set(l.literal_id, l), new Immutable.Map()))
-      .catch((errorMessage) => { console.log(errorMessage); });
+      .catch((errorMessage) => { console.log(errorMessage); return new Immutable.Map(); });
   }
 
   static postElementReference(params) {

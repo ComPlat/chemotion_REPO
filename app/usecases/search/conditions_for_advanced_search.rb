@@ -130,6 +130,9 @@ module Usecases
       end
 
       def table_or_detail_level_is_not_allowed?(filter)
+        # every condition is built against filter['table']; field.table alone is not enough
+        return false if filter['table'].blank?
+
         filter['field']['table'] = filter['field']['table'] || filter['table']
         filter['field']['column'] = filter['field']['column'] || filter['field']['field']
         adv_field = filter['field'].to_h.merge(@detail_levels).symbolize_keys

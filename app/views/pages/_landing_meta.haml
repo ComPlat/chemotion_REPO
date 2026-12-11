@@ -1,0 +1,8 @@
+-# Machine-readable description of a publication landing page (FAIR
+-# Signposting, citation meta, schema.org JSON-LD); see LandingPageMetadata.
+- page.meta_tags.each do |name, content|
+  %meta{ name: name, content: content }/
+- page.links.each do |link|
+  %link{ rel: link.rel, href: link.href, type: link.type }/
+- if (json_ld = page.json_ld_script)
+  %script{ type: 'application/ld+json' }!= json_ld

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Service for processing NMRXiv callbacks
+# Service for processing nmrXiv callbacks
 class NmrxivCallbackService
   attr_reader :publication, :logger
 
@@ -9,7 +9,7 @@ class NmrxivCallbackService
     @logger = LoggerConfig.nmrxiv_logger
   end
 
-  # Process callback from NMRXiv
+  # Process callback from nmrXiv
   def process_callback(status:, message: nil, nmrxiv_id: nil, nmrxiv_url: nil, error_details: nil, metadata: nil)
     logger.info("[CALLBACK_SERVICE] Processing callback - Publication: #{publication.id}, Status: #{status}")
 

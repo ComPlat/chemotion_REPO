@@ -66,11 +66,11 @@ class User < ApplicationRecord
   include RepoUser
 
   acts_as_paranoid
-  # Include default devise modules. Others available are: :timeoutable
+  # Include default devise modules.
 
   devise :database_authenticatable, :registerable, :confirmable,
          :recoverable, :rememberable, :trackable, :validatable,
-         :lockable, :omniauthable,
+         :lockable, :omniauthable, :timeoutable,
          :two_factor_authenticatable,
          authentication_keys: [:login],
          otp_secret_encryption_key: Rails.application.config.otp_secret_encryption_key

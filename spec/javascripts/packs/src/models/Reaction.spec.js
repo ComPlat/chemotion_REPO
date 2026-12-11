@@ -139,6 +139,37 @@ describe('Reaction', () => {
       const copy = reaction.buildCopy({ collection_id: 'newCollectionId' });
       expect(copy.starting_materials).toEqual([]);
     });
+
+    it('should copy purification solvents as new samples', () => {
+      materials[0].real_amount_value = 10;
+      reaction.purification_solvents = [materials[0], materials[1]];
+      const copy = reaction.buildCopy({ collection_id: 'newCollectionId' });
+
+      expect(copy.purification_solvents.length).toBe(2);
+      copy.purification_solvents.forEach((copied, idx) => {
+        const original = reaction.purification_solvents[idx];
+        expect(copied).not.toBe(original);
+        expect(copied.id).not.toEqual(original.id);
+        expect(copied.is_new).toBe(true);
+        expect(copied.collection_id).toBe('newCollectionId');
+      });
+      expect(copy.purification_solvents[0]._real_amount_value).toBe(null);
+    });
+
+    it('should keep purification solvent amounts when keepAmounts is set', () => {
+      materials[0].real_amount_value = 10;
+      reaction.purification_solvents = [materials[0]];
+      const copy = reaction.buildCopy({ collection_id: 'newCollectionId' }, true);
+      expect(copy.purification_solvents[0].real_amount_value).toBe(10);
+    });
+
+    it('should serialize copied purification solvents as new materials', () => {
+      reaction.purification_solvents = [materials[0]];
+      const copy = reaction.buildCopy({ collection_id: 'newCollectionId' });
+      const [serialized] = copy.serialize().materials.purification_solvents;
+      expect(serialized.is_new).toBe(true);
+      expect(serialized.id).not.toEqual(materials[0].id);
+    });
   });
 
   describe('Reaction.buildEmpty()', () => {

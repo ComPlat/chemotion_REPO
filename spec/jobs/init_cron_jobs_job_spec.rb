@@ -10,6 +10,12 @@ class DummyJob < ApplicationJob
   end
 end
 
+class DefaultCronDummyJob < DummyJob
+  def self.default_cron
+    '0 0,6,12,18 * * *'
+  end
+end
+
 RSpec.describe InitCronJobsJob do
   let(:cron_job_list) do
     [{ job_class: DummyJob, enabled: :default, cron_variable: 'DUMMY_CRON' }]
@@ -25,6 +31,14 @@ RSpec.describe InitCronJobsJob do
       "Cron schedule is not set to #{cron_schedule}.\n - ENV[DUMMY_CRON]: #{ENV.fetch('DUMMY_CRON', nil)}\n " \
       "- dummy DJ count: #{Delayed::Job.where(queue: 'dummy').count}",
     )
+  end
+
+  it "falls back to the job class's default_cron when the env variable is unset" do
+    ENV['DUMMY_CRON'] = nil
+    Delayed::Job.where(queue: 'dummy').delete_all
+    described_class.perform_now([cron_job_list.first.merge(job_class: DefaultCronDummyJob)])
+
+    expect(Delayed::Job.where(queue: 'dummy').last&.cron).to eq('0 0,6,12,18 * * *')
   end
 
   it "has initialized a reccuring job running next weekend at #{Time.zone.now.strftime('%Y-%m-%d-%a %H:%M:%S')} " \

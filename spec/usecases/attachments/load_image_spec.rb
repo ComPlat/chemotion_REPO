@@ -102,4 +102,41 @@ RSpec.describe Usecases::Attachments::LoadImage do
       end
     end
   end
+
+  # Without ImageMagick (as on the CI runner): the converter is stubbed to place a PNG where it would.
+  describe '.create_converted_image' do
+    let(:attachment) { create(:attachment, :with_image) }
+    let(:updated_attachment) { Attachment.find(attachment.id) }
+    let(:converter) { instance_double(Usecases::Attachments::Converter::FileConverter) }
+
+    before do
+      allow(Usecases::Attachments::Converter::FileConverter).to receive(:new).and_return(converter)
+      allow(converter).to receive(:create_converted_file) do |path|
+        conversion_path = "#{path}.conversion.png"
+        FileUtils.cp(Rails.root.join('spec/fixtures/upload.png'), conversion_path)
+        { conversion: File.open(conversion_path, 'rb') }
+      end
+    end
+
+    # A conversion stored without `storage` made every later load of the row raise.
+    it 'stores a conversion Shrine can load again' do
+      described_class.create_converted_image(attachment)
+      conversion = updated_attachment.attachment(:conversion)
+
+      expect(conversion.storage_key).to eq(:store)
+      expect(conversion).to exist
+    end
+
+    it 'keeps the location of an annotated image stored meanwhile' do
+      stale = Attachment.find(attachment.id)
+      data = attachment.attachment_data.deep_merge(
+        'derivatives' => { 'annotation' => { 'annotated_file_location' => 'annotated.png' } },
+      )
+      attachment.update_column(:attachment_data, data) # rubocop:disable Rails/SkipsModelValidations
+      described_class.create_converted_image(stale)
+
+      expect(updated_attachment.attachment_data.dig('derivatives', 'annotation', 'annotated_file_location'))
+        .to eq('annotated.png')
+    end
+  end
 end

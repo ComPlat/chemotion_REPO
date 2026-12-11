@@ -1,5 +1,14 @@
 # Use this hook to configure devise mailer, warden hooks and so forth.
 # Many of these configuration options can be set straight in your model.
+require Rails.root.join('lib/secure_cookies')
+require Rails.root.join('lib/devise_failure_app')
+
+# ENV.fetch's default only covers a missing key. An operator who comments a value
+# out leaves SESSION_IDLE_TIMEOUT_MINUTES='' behind, and Integer('') would take
+# the whole application down at boot.
+session_idle_timeout = ENV['SESSION_IDLE_TIMEOUT_MINUTES'].presence&.then { |value| Integer(value) }
+session_idle_timeout = (session_idle_timeout || 120).minutes
+
 Devise.setup do |config| # rubocop:disable Metrics/BlockLength
   # The secret key used by Devise. Devise uses this key to generate
   # random tokens. Changing this key will render invalid all existing
@@ -127,7 +136,10 @@ Devise.setup do |config| # rubocop:disable Metrics/BlockLength
 
   # ==> Configuration for :rememberable
   # The time the user will be remembered without asking for credentials again.
-  # config.remember_for = 2.weeks
+  # Kept equal to config.timeout_in: Devise skips the :timeoutable check while a
+  # remember-me cookie is active (lib/devise/hooks/timeoutable.rb), so a longer
+  # value here would silently extend the session past the inactivity timeout.
+  config.remember_for = session_idle_timeout
 
   # Invalidates all the remember me tokens when the user signs out.
   config.expire_all_remember_me_on_sign_out = true
@@ -137,7 +149,13 @@ Devise.setup do |config| # rubocop:disable Metrics/BlockLength
 
   # Options to be passed to the created cookie. For instance, you can set
   # secure: true in order to force SSL only cookies.
-  # config.rememberable_options = {}
+  # Mirrors the session cookie flags set in config/initializers/session_store.rb;
+  # the remember-me cookie is a long-lived credential and needs the same guards.
+  config.rememberable_options = {
+    httponly: true,
+    secure: SecureCookies.enabled?,
+    same_site: :lax,
+  }
 
   # ==> Configuration for :validatable
   # Range for password length.
@@ -151,7 +169,11 @@ Devise.setup do |config| # rubocop:disable Metrics/BlockLength
   # ==> Configuration for :timeoutable
   # The time you want to timeout the user session without activity. After this
   # time the user will be asked for credentials again. Default is 30 minutes.
-  # config.timeout_in = 30.minutes
+  # Two hours is a compromise: long enough to sit through an experiment without
+  # being thrown out mid-entry, short enough that an unattended workstation does
+  # not stay usable for the rest of the day. Override per deployment with
+  # SESSION_IDLE_TIMEOUT_MINUTES.
+  config.timeout_in = session_idle_timeout
 
   # If true, expires auth token on session timeout.
   # config.expire_auth_token_on_timeout = false
@@ -174,7 +196,7 @@ Devise.setup do |config| # rubocop:disable Metrics/BlockLength
 
   # Number of authentication tries before locking an account if lock_strategy
   # is failed attempts.
-  config.maximum_attempts = 5
+  config.maximum_attempts = 10
 
   # Time interval to unlock the account if :time is enabled as unlock_strategy.
   config.unlock_in = 10.minutes
@@ -321,6 +343,9 @@ Devise.setup do |config| # rubocop:disable Metrics/BlockLength
   #   manager.intercept_401 = false
   #   manager.default_strategies(scope: :user).unshift :some_external_strategy
   # end
+  config.warden do |manager|
+    manager.failure_app = DeviseFailureApp
+  end
 
   # ==> Mountable engine configurations
   # When using Devise inside an engine, let's call it `MyEngine`, and this engine

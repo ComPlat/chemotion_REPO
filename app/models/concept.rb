@@ -17,8 +17,14 @@ class Concept < ApplicationRecord
   has_many :publications
   belongs_to :doi
 
+  # Newest version first. The version number is counted in dois.version_count; the suffix
+  # carries it as text, where '/V9' would sort after '/V10'.
+  def publications_newest_first
+    publications.includes(:doi).order(Arel.sql('dois.version_count DESC NULLS LAST, publications.id DESC'))
+  end
+
   def latest_publication
-    self.publications.includes(:doi).order(Arel.sql("dois.suffix desc")).first
+    publications_newest_first.first
   end
 
   def update_for_doi!(doi)
@@ -27,9 +33,7 @@ class Concept < ApplicationRecord
   end
 
   def update_tag
-    self.taggable_data = self.publications.includes(:doi).order(Arel.sql("dois.suffix desc")).map do |publication|
-      publication.taggable_data
-    end
+    self.taggable_data = publications_newest_first.map(&:taggable_data)
     self.save!
   end
 

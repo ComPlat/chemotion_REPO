@@ -61,10 +61,70 @@ const validateMolecule = (element) => {
   return validates;
 };
 
+// A sample that came out of a reaction is published with that reaction, never on its own. The
+// exception is a product versioned on its own: it is tagged replace_in_publication and is
+// submitted by itself.
+const isPublishedWithReaction = (sample) => {
+  const data = (sample && sample.tag && sample.tag.taggable_data) || {};
+  return !!data.reaction_id && !data.replace_in_publication;
+};
+
+// A new version of a product that came with a new version of its reaction goes through that
+// reaction: it is submitted and resubmitted with it.
+const isProductOfReactionVersion = (sample) => {
+  const data = (sample && sample.tag && sample.tag.taggable_data) || {};
+  return !!data.previous_version && isPublishedWithReaction(sample);
+};
+
+// What has to be in place before a reaction goes (back) to review.
+const reactionReviewValidates = (reaction) => {
+  const validates = [];
+  const schemeOnly = (reaction && reaction.publication && reaction.publication.taggable_data
+    && reaction.publication.taggable_data.scheme_only === true) || false;
+
+  if ((reaction.rxno || '') === '' && schemeOnly === false) {
+    validates.push({ name: 'reaction_type', value: false, message: 'Reaction Type is missing.' });
+  }
+
+  if (schemeOnly === false) {
+    let hasAnalyses = (reaction.container.children.filter(c => c.container_type === 'analyses')[0].children.length > 0);
+    const startingMaterisls = (reaction.starting_materials || []);
+    if (startingMaterisls.length < 1) {
+      validates.push({ name: 'start_material', value: false, message: 'Start material is missing' });
+    }
+    startingMaterisls.forEach((st) => {
+      if (!st.amount || !st.amount.value) {
+        validates.push({
+          name: 'starting_materials-amount', value: false, message: `${st.molecule_iupac_name}: amount is 0`
+        });
+      }
+    });
+    const products = (reaction.products || []);
+    if (products.length < 1) {
+      validates.push({ name: 'product', value: false, message: 'Product is missing' });
+    }
+    products.forEach((pt) => {
+      if (pt.analysisArray().length > 0) {
+        hasAnalyses = true;
+      }
+      const validatePt = validateMolecule(pt);
+      if (validatePt.length > 0) {
+        validates.push(...validatePt);
+      }
+    });
+    if (!hasAnalyses) {
+      validates.push({ name: 'analyses', value: false, message: 'Analyses data is missing.' });
+    }
+  }
+  return validates;
+};
+
 const PublishBtnReaction = ({ reaction, showModal }) => {
   const tagData = (reaction.tag && reaction.tag.taggable_data) || {};
   // NB set publishedId to true to hide it
-  const publishedId = tagData.public_reaction || (tagData.publication && tagData.publication.queued_at);
+  // publish_pending is set as the submission is sent; public_reaction only once its job has run.
+  const publishedId = tagData.public_reaction || tagData.publish_pending
+    || (tagData.publication && tagData.publication.queued_at);
   const notPublishable = reaction.notPublishable; // false or [samples]
   const isDisabled = reaction.changed || reaction.isNew || !!notPublishable;
   const btnTip = (reaction.changed || reaction.isNew) ? 'Publication panel cannot be open on unsaved reaction.' : 'Open the reaction publication panel';
@@ -99,7 +159,7 @@ PublishBtnReaction.propTypes = {
 const PublishBtn = ({ sample, showModal }) => {
   const tagData = (sample.tag && sample.tag.taggable_data) || {};
 
-  const publishedId = tagData.public_sample;
+  const publishedId = tagData.public_sample || tagData.publish_pending;
   const isPoly = sample._contains_residues;
 
   return (sample.can_publish && !sample.isEdited && !publishedId && !tagData.publication) ? (
@@ -246,7 +306,7 @@ const PublishedTag = ({ element, fnUnseal }) => {
           overlay={<Tooltip id="data public">{tip}</Tooltip>}
         >
           <Button
-            size="xxsm"
+            size="sm"
             variant={isPending ? 'warning' : 'success'}
             onClick={event => handleClick(event, publishedId, tagType)}
           >
@@ -345,4 +405,7 @@ export {
   PublicationActions,
   validateMolecule,
   validateYield,
+  isProductOfReactionVersion,
+  isPublishedWithReaction,
+  reactionReviewValidates,
 };

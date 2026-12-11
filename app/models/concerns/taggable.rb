@@ -95,6 +95,16 @@ module Taggable
     klass = 'collections_celllines' if klass == 'collections_cellline_samples'
     return unless respond_to?(klass)
 
+    # The Public and Scheme-only-reactions master collections are synchronized to
+    # (almost) every user, so fanning out one label per sync_collections_users adds
+    # thousands of redundant entries per element. Those fan-out entries also store a
+    # sync_collections_users id under `id`, which consumers read as a collection id
+    # and can collide with an unrelated collection. Skip the fan-out for these two;
+    # the base entry (with the real master collection id) is all consumers need.
+    # NB: use the object form for scheme-only — scheme_only_reactions_collection_id
+    # is ENV-only and returns nil when SCHEME_ONLY_REACTIONS_COLL_ID is unset.
+    skip_fanout_ids = [Collection.public_collection_id, Collection.scheme_only_reactions_collection&.id].compact
+
     cols = []
     send(klass).each do |cc|
       next unless c = cc.collection
@@ -105,6 +115,7 @@ module Taggable
                   id: c.id, shared_by_id: c.shared_by_id,
                   is_synchronized: false
                 })
+      next if skip_fanout_ids.include?(c.id)
       next unless c.is_synchronized
 
       c.sync_collections_users&.each do |syn|

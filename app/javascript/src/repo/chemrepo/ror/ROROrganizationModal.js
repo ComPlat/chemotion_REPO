@@ -198,7 +198,7 @@ export default class ROROrganizationModal extends Component {
         <Button onClick={this.handleShow} variant="primary" disabled={readOnly}>
           {buttonText}
           <img
-            src="/images/ror-icon-rgb.svg"
+            src="/logos/ror-icon-rgb.svg"
             alt="ROR"
             style={{
               height: '1em',

@@ -14,7 +14,7 @@ import {
   Table,
   Tooltip,
 } from 'react-bootstrap';
-import { head, filter, findIndex, flatten, sortedUniq, get, isUndefined } from 'lodash';
+import { findIndex, flatten, sortedUniq, get, isUndefined } from 'lodash';
 import Select from 'react-select';
 import Immutable from 'immutable';
 import uuid from 'uuid';
@@ -27,8 +27,6 @@ import {
   ReactionSchemeOnlyInfo,
   PublishAnalysesTag,
   EmbargoCom,
-  isNmrPass,
-  isDatasetPass,
   PublishTypeAs,
 } from 'src/repo/repoHome/RepoCommon';
 import RepoLoadingActions from 'src/repo/actions/RepoLoadingActions';
@@ -38,41 +36,31 @@ import CollaboratorFetcher from 'src/repo/fetchers/CollaboratorFetcher';
 import EmbargoFetcher from 'src/repo/fetchers/EmbargoFetcher';
 import { CitationTypeMap, CitationTypeEOL } from 'src/repo/others/CitationType';
 import {
+  cloneElement,
   doStValidation,
   hasVersion,
 } from 'src/repo/chemrepo/publication-utils';
 import OrcidIcon from 'src/repo/chemrepo/common/Orcid';
 import UserAffInfo from 'src/repo/chemrepo/publish-helper';
 import VersionComment from 'src/repo/chemrepo/VersionComment';
+import {
+  AnalysisIdstoPublish,
+  analysesOf,
+  analysisPublishable,
+  preselectReactionAnalyses,
+  skimAnalysis,
+  skimReactionSamples,
+} from 'src/repo/chemrepo/publish-selection';
 
 const publishOptions = { f: 'full', s: 'scheme-only' };
 
-const AnalysisIdstoPublish = (element) =>
-  element
-    .analysisArray()
-    .filter(
-      (a) =>
-        a.extended_metadata.publish &&
-        (a.extended_metadata.publish === true || a.extended_metadata.publish === 'true')
-    )
-    .map((x) => x.id);
-
-const skimAnalysis = (sample) => {
-  const analyses = sample.analysisArray();
-  const publishedAnalyses = analyses.filter(
-    (a) =>
-      a.extended_metadata &&
-      a.extended_metadata.publish &&
-      (a.extended_metadata.publish === true || a.extended_metadata.publish === 'true')
-  );
-  return publishedAnalyses.filter(
-    (a) =>
-      a.extended_metadata &&
-      (a.extended_metadata.kind || '') !== '' &&
-      (a.extended_metadata.status || '') === 'Confirmed' &&
-      isNmrPass(a, sample) &&
-      isDatasetPass(a)
-  );
+// What the badge counts: exactly the analyses whose checkbox is both ticked and
+// enabled, so the number always matches what is visible in the list.
+const analysisSelected = (analysis, product) => {
+  const meta = analysis?.extended_metadata;
+  if (!meta) return false;
+  if (meta.publish !== true && meta.publish !== 'true') return false;
+  return analysisPublishable(analysis, product);
 };
 
 function AnalysisHeaderSample({ sampleSvgFile }) {
@@ -273,8 +261,10 @@ export default function PublishReactionModalNew({
   }, []);
 
   const loadReferences = useCallback(() => {
-    LiteraturesFetcher.fetchElementReferences(reaction, true).then((lits) => {
+    LiteraturesFetcher.fetchElementReferences(reaction, true).then((fetched) => {
       if (!isMounted.current) return;
+      // the fetcher swallows request errors and can resolve undefined
+      const lits = fetched || new Immutable.Map();
       const ids = groupByCitation(lits);
       setLiteratures(lits);
       setSortedIds(ids);
@@ -296,7 +286,7 @@ export default function PublishReactionModalNew({
   const loadMyCollaborations = useCallback(() => {
     CollaboratorFetcher.fetchMyCollaborations().then((result) => {
       if (!isMounted.current) return;
-      const collabs = result.authors || [];
+      const collabs = result?.authors || [];
       const groupLeads = collabs.filter((c) => c.is_group_lead);
       setCollaborations(collabs);
       setSelectedReviewers(
@@ -314,9 +304,12 @@ export default function PublishReactionModalNew({
     };
   }, [loadBundles]);
 
+  // keyed on the reaction id, not the prop identity: the parent hands us a
+  // fresh cloneDeep on every render, which would otherwise refetch endlessly
   useEffect(() => {
-    if (!reactionProp) return;
+    if (!show || !reactionProp) return;
     reactionProp.convertDurationDisplay();
+    preselectReactionAnalyses(reactionProp);
 
     const nv = !isUndefined(get(reactionProp, 'tag.taggable_data.previous_version'));
     const prevLicense = get(reactionProp, 'tag.taggable_data.previous_version.license');
@@ -350,12 +343,12 @@ export default function PublishReactionModalNew({
     setNewVersion(nv);
     loadReferences();
     loadMyCollaborations();
-  }, [reactionProp]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [show, reactionProp?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── handlers ── */
   const handleInputChange = useCallback(
     (type, event) => {
-      const r = { ...reaction };
+      const r = cloneElement(reaction);
       switch (type) {
         case 'temperature':
           r.temperature.userText = event.target.value;
@@ -381,7 +374,7 @@ export default function PublishReactionModalNew({
     (p, event) => {
       const { value } = event.target;
       if (isNaN(value)) return;
-      const r = { ...reaction };
+      const r = cloneElement(reaction);
       const product = r.products.find((e) => e.id === p.id);
       if (product) {
         product.equivalent = value / 100;
@@ -390,7 +383,7 @@ export default function PublishReactionModalNew({
           1,
           product
         );
-        setReaction({ ...r });
+        setReaction(cloneElement(r));
       }
     },
     [reaction]
@@ -444,7 +437,7 @@ export default function PublishReactionModalNew({
 
   const handleVersionComment = useCallback((value) => {
     setReaction((prev) => {
-      const r = { ...prev };
+      const r = cloneElement(prev);
       r.versionComment = value;
       return r;
     });
@@ -452,19 +445,16 @@ export default function PublishReactionModalNew({
 
   const handleAnalysesChecked = useCallback(
     (analysis, elementType) => {
-      const r = { ...reaction, changed: true };
+      const r = cloneElement(reaction);
+      r.changed = true;
       if (elementType === 'Reaction') {
-        const elements = head(
-          filter(r.container.children, (o) => o.container_type === 'analyses')
-        ).children;
+        const elements = analysesOf(r);
         const index = findIndex(elements, { id: analysis.id });
         if (index !== -1) elements.splice(index, 1, analysis);
       }
       if (elementType === 'Product') {
         r.products.forEach((product) => {
-          const elements = head(
-            filter(product.container.children, (o) => o.container_type === 'analyses')
-          ).children;
+          const elements = analysesOf(product);
           const index = findIndex(elements, { id: analysis.id });
           if (index !== -1) elements.splice(index, 1, analysis);
         });
@@ -614,14 +604,8 @@ export default function PublishReactionModalNew({
       return;
     }
 
-    if (isFullyPublish) {
-      const { samples } = reaction;
-      for (let i = 0; i < samples.length; i += 1) {
-        reaction.samples[i].container.children.find(
-          (c) => c && c.container_type === 'analyses'
-        ).children = skimAnalysis(samples[i]);
-      }
-    }
+    // A scheme-only reaction may carry analyses too; they go through the same checks.
+    skimReactionSamples(reaction);
 
     RepoLoadingActions.start();
     RepositoryActions.publishReaction(
@@ -827,17 +811,10 @@ export default function PublishReactionModalNew({
 
   /* ── compute analyses view ── */
   const analysesView = [];
-  const analysesReaction = reaction.container
-    ? (head(filter(reaction.container.children, (o) => o.container_type === 'analyses')) || {})
-        .children || []
-    : [];
+  const analysesReaction = analysesOf(reaction);
 
-  let selectedAnalysesCount = (analysesReaction || []).filter(
-    (a) =>
-      a.extended_metadata &&
-      a.extended_metadata.publish &&
-      (a.extended_metadata.publish === true || a.extended_metadata.publish === 'true') &&
-      a.extended_metadata.kind
+  let selectedAnalysesCount = (analysesReaction || []).filter((a) =>
+    analysisSelected(a, null)
   ).length;
 
   analysesView.push(
@@ -859,9 +836,7 @@ export default function PublishReactionModalNew({
         key={`reaction_analysis_${product.id}`}
       />
     );
-    const tmp = head(
-      filter(product.container.children, (o) => o.container_type === 'analyses')
-    ).children;
+    const tmp = analysesOf(product);
     analysesView.push(
       tmp.map((analysis) => (
         <PublishAnalysesTag
@@ -874,16 +849,7 @@ export default function PublishReactionModalNew({
         />
       ))
     );
-    selectedAnalysesCount += (tmp || []).filter(
-      (a) =>
-        a.extended_metadata &&
-        a.extended_metadata.publish &&
-        (a.extended_metadata.publish === true || a.extended_metadata.publish === 'true') &&
-        a.extended_metadata.kind &&
-        (a.extended_metadata.status || '') === 'Confirmed' &&
-        isNmrPass(a, product) &&
-        isDatasetPass(a)
-    ).length;
+    selectedAnalysesCount += (tmp || []).filter((a) => analysisSelected(a, product)).length;
   });
 
   const embargoOpts = bundles.map((col) => {
@@ -1021,19 +987,23 @@ export default function PublishReactionModalNew({
 
         {/* Accordion sections */}
         <Accordion defaultActiveKey="3" alwaysOpen className="mb-2">
-          {/* Analyses */}
-          {isFullyPublish && (
-            <Accordion.Item eventKey="2">
-              <Accordion.Header>
-                <SectionHeader icon="bar-chart" title="Analyses" count={selectedAnalysesCount} />
-              </Accordion.Header>
-              <Accordion.Body>
-                <Accordion id={`accordion_ds_${reaction.id}`} defaultActiveKey="0">
-                  {flatten(analysesView)}
-                </Accordion>
-              </Accordion.Body>
-            </Accordion.Item>
-          )}
+          {/* Analyses: required for a full publication, optional for a scheme-only one */}
+          <Accordion.Item eventKey="2">
+            <Accordion.Header>
+              <SectionHeader icon="bar-chart" title="Analyses" count={selectedAnalysesCount} />
+            </Accordion.Header>
+            <Accordion.Body>
+              {!isFullyPublish && (
+                <div className="small text-muted mb-2">
+                  Optional. Selected analyses are shown with the scheme; like the scheme,
+                  they get no registered DOI.
+                </div>
+              )}
+              <Accordion id={`accordion_ds_${reaction.id}`} defaultActiveKey="0">
+                {flatten(analysesView)}
+              </Accordion>
+            </Accordion.Body>
+          </Accordion.Item>
 
           {/* Authors */}
           <Accordion.Item eventKey="3">

@@ -5,6 +5,7 @@ import 'whatwg-fetch';
 export default class UsersFetcher {
 
   // REPO
+  // Resolves to the server's JSON, or to { error } when the request failed.
   static findAndCreateAff(params = {}) {
     return fetch('/api/v1/collaborators/find_add_aff', {
       credentials: 'same-origin',
@@ -15,8 +16,10 @@ export default class UsersFetcher {
       },
       body: JSON.stringify(params)
     }).then(response => response.json())
-      .then(json => json)
-      .catch((errorMessage) => { console.log(errorMessage); });
+      .catch((errorMessage) => {
+        console.log(errorMessage);
+        return { error: 'The affiliation could not be added. Please try again.' };
+      });
   }
   // REPO
 

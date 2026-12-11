@@ -66,26 +66,26 @@ describe 'Reaction Equiv Spec' do
 
     it 'change material amount', js: true do
       material_new_amount = 4000
-      find('.tree-view', text: 'chemotion-repository.net').click
+      find_by_id('tree-id-ELN Gate').click
       first('i.icon-reaction').click
-      first('span.isvg.loaded.reaction').click
-      find('div#reaction-detail-tab').click
-      find('a#reaction-detail-tab-tab-scheme').click
-      tab_scheme = find('div#reaction-detail-tab div.tab-content')
-      tab_scheme.all('span.input-group')[0].find_all('input').first.click
-      tab_scheme.first('button#lock_equiv_column_btn').click
-      material_field = tab_scheme.first('span.input-group').find_all('input').first
-      reactants_table = find('th', text: 'Reactants').find(:xpath, '../../../..')
-      reactants_field = reactants_table.first('tr.general-material')
-                                       .first('span.input-group').find('input')
-      material_field.click
-      material_field.set(material_new_amount)
-      material_field.click
-      reactants_field.click
-      reactants_new_amount = reactants_field.value.to_i
+      # react-bootstrap 2 renders a tab as a button, and names the pane "<id>-tabpane-<key>".
+      find('div.preview-table', text: reaction.short_label).click
+      find_by_id('reaction-detail-tab-tab-scheme').click
+      tab_scheme = find_by_id('reaction-detail-tab-tabpane-scheme')
+      tab_scheme.find_by_id('lock_equiv_column_btn').click
+      # Every edit re-renders the scheme, detaching nodes found before it -- so find the
+      # inputs after the click, not before. The scheme is divs, not a table: one
+      # .material-group per role, rows .reaction-material, amount cell .mass-data (mg).
+      material_field = tab_scheme.find('.material-group', text: 'Starting materials')
+                                 .find('.reaction-material .reaction-material__mass-data input')
+      retype(material_field, material_new_amount)
+
       expect_result = material_new_amount / material.molecule.molecular_weight
       expect_result *= reactant1.molecule.molecular_weight
-      expect(reactants_new_amount).to eq(expect_result.to_i)
+      reactants_cell = tab_scheme.find('.material-group', text: 'Reactants')
+                                 .find('.reaction-material .reaction-material__mass-data')
+      # A derived amount renders disabled, and have_field skips disabled fields by default.
+      expect(reactants_cell).to have_field(with: expect_result.to_i.to_s, disabled: :all, wait: 10)
     end
   end
 

@@ -3,12 +3,16 @@ import PublicFetcher from 'src/repo/fetchers/PublicFetcher';
 import RepoNavListTypes from 'src/repo/repoHome/RepoNavListTypes';
 import ReviewActions from 'src/repo/actions/ReviewActions';
 import EmbargoActions from 'src/repo/actions/EmbargoActions';
+import { seedMoleculeArchiveSearch } from 'src/repo/chemrepo/publicationSearch/searchSeed';
 
 const routes = {
   '/': 'root',
   target: {
+    // replace, not push: '/home' is only ever a staging URL on its way to
+    // '/home/welcome'. A pushState here leaves a history entry that popstate
+    // immediately bounces forward again, so Back can never escape the home page.
     root: function(e) {
-      Aviator.navigate('/home/welcome')
+      Aviator.navigate('/home/welcome', { replace: true })
     }
   },
 
@@ -54,10 +58,13 @@ const routes = {
     },
     '/': 'show'
   },
+  // Old Molecule Archive links: the archive is now a data type of the
+  // publication search. replace, so Back does not bounce through this URL again.
   '/moleculeArchive': {
     target: {
       show: function(e) {
-        PublicActions.openRepositoryPage(`publications=${RepoNavListTypes.MOLECULE_ARCHIVE}`);
+        seedMoleculeArchiveSearch();
+        Aviator.navigate('/home/publications', { replace: true });
       },
     },
     '/': 'show'
@@ -171,10 +178,10 @@ const routes = {
     '/': 'show'
   },
 
-  '/opt-out': {
+  '/accessibility': {
     target: {
       show: function(e) {
-        PublicActions.openRepositoryPage("opt-out")
+        PublicActions.openRepositoryPage("accessibility")
       },
     },
     '/': 'show'

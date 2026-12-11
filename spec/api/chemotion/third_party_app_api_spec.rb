@@ -428,5 +428,55 @@ describe Chemotion::ThirdPartyAppAPI do
       end
     end
   end
+
+  describe 'GET /api/v1/public/third_party_apps/{token}/{filename}' do
+    let(:token) do
+      parts = CGI.unescape(JSON.parse(response.body))
+      parts.split('/').last
+    end
+
+    let(:tpa) { create(:third_party_app) }
+    let!(:research_plan) do
+      create(:research_plan, creator: admin1, collections: [collection], attachments: [attachment])
+    end
+    let(:attachment) { create(:attachment, :with_spectra_link_bundle, created_for: admin1.id) }
+    let(:collection) { create(:collection, user: admin1) }
+
+    before do
+      get '/api/v1/third_party_apps/token', params: { appID: tpa.id.to_s, attID: attachment.id.to_s }
+    end
+
+    context 'when the whole file is requested' do
+      before { get "/api/v1/public/third_party_apps/#{token}/file.jdx" }
+
+      it 'status of get request 200?' do
+        expect(response).to have_http_status(:ok)
+      end
+
+      it 'keeps every block of the bundle' do
+        expect(response.body).to include('##DATA TYPE=LINK', '##DATA CLASS=XYDATA', '##DATA CLASS=PEAKTABLE')
+      end
+    end
+
+    context 'when only the spectrum block is requested' do
+      before { get "/api/v1/public/third_party_apps/#{token}/spectrum.jdx" }
+
+      it 'status of get request 200?' do
+        expect(response).to have_http_status(:ok)
+      end
+
+      it 'keeps the spectrum block' do
+        expect(response.body).to include('##DATA CLASS=XYDATA', '##XYDATA=(X++(Y..Y))', '3.0 10 20 30')
+      end
+
+      it 'drops the link wrapper and the other blocks' do
+        expect(response.body).not_to include('##DATA TYPE=LINK', '##DATA CLASS=PEAKTABLE', 'ORIGINAL METADATA')
+      end
+
+      it 'reports the length of what it actually sent' do
+        expect(response.header['Content-Length'].to_i).to be response.body.bytesize
+      end
+    end
+  end
 end
 # rubocop:enable RSpec/LetSetup,RSpec/MultipleExpectations,RSpec/NestedGroups,RSpec/MultipleMemoizedHelpers

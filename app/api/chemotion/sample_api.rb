@@ -76,6 +76,7 @@ module Chemotion
             samples: Entities::SampleEntity.represent(
               @samples,
               root: false,
+              current_user: current_user,
             ),
             literatures: Entities::LiteratureEntity.represent(
               citation_for_elements(@samples.pluck(:id), 'Sample'),

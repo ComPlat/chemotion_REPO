@@ -11,13 +11,13 @@ import UserAuth from 'src/components/navigation/UserAuth';
 import UserStore from 'src/stores/alt/stores/UserStore';
 import UserActions from 'src/stores/alt/actions/UserActions';
 import PublicStore from 'src/repo/stores/PublicStore';
-import RepoNavListTypes from 'src/repo/repoHome/RepoNavListTypes';
 import NewSession from 'src/components/navigation/NavNewSession';
 import DocumentHelper from 'src/utilities/DocumentHelper';
 
 const NAV_LINKS = [
-  { key: 2, url: '/home/publications', label: 'Publications', icon: 'fa-book', groupStart: true, match: { guestPage: 'publications', notListType: RepoNavListTypes.MOLECULE_ARCHIVE } },
-  { key: 7, url: '/home/moleculeArchive', label: 'Molecule Archive', icon: 'fa-archive', match: { guestPage: 'publications', listType: RepoNavListTypes.MOLECULE_ARCHIVE } },
+  { key: 2, url: '/home/publications', label: 'Publications', icon: 'fa-book', groupStart: true, match: { guestPage: 'publications' } },
+  // My DB leaves the repository SPA, so it is a plain href rather than an Aviator route.
+  { key: 1, href: '/mydb', label: 'My DB', icon: 'fa-database', authOnly: true, groupStart: true },
   { key: 3, url: '/home/review', label: 'Review', icon: 'fa-check-circle', authOnly: true, match: { guestPage: 'review' } },
   { key: 6, url: '/home/embargo', label: 'Embargoed', icon: 'fa-lock', authOnly: true, match: { guestPage: 'embargo' } },
   { key: 9, url: '/home/newsroom', label: 'News', icon: 'fa-newspaper-o', groupStart: true, match: { guestPage: 'newsroom' } },
@@ -27,10 +27,6 @@ const isActive = (pageState, match) => {
   if (!match) return false;
   if (match.guestPage !== pageState.guestPage) return false;
   if (match.listType && match.listType !== pageState.listType) return false;
-  // Publications spans every publications listType except the Molecule Archive
-  // (its own tab), so it stays active for reaction / sample / scheme / search
-  // results alike — displaying a result changes listType but not the tab.
-  if (match.notListType && match.notListType === pageState.listType) return false;
   return true;
 };
 
@@ -45,7 +41,8 @@ const NavItem = ({ item, pageState, navKey, onActivate }) => {
       eventKey={item.key}
       active={active}
       title={item.label}
-      onClick={() => onActivate(item)}
+      href={item.href}
+      onClick={item.href ? undefined : () => onActivate(item)}
       className={`repo-nav-link${active ? ' active' : ''}${item.groupStart ? ' repo-nav-group' : ''}`}
     >
       <i className={`fa ${item.icon}`} aria-hidden="true" />
@@ -146,17 +143,6 @@ const RepoNavigation = () => {
       <Navbar.Toggle aria-controls="basic-navbar-nav" />
       <Navbar.Collapse id="basic-navbar-nav">
         <Nav className="ms-auto align-items-lg-center">
-          {currentUser && (
-            <Nav.Link
-              eventKey={1}
-              href="/mydb"
-              title="My DB"
-              className="repo-nav-link repo-nav-group"
-            >
-              <i className="fa fa-database" aria-hidden="true" />
-              <span>My DB</span>
-            </Nav.Link>
-          )}
           {NAV_LINKS.filter((item) => !item.authOnly || currentUser).map(
             (item) => (
               <NavItem

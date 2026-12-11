@@ -2,51 +2,69 @@
 
 require 'rails_helper'
 
-# rubocop:disable RSpec/MultipleMemoizedHelpers, RSpec/MultipleExpectations,  RSpec/NestedGroups
+# rubocop:disable RSpec/MultipleExpectations, RSpec/NestedGroups
 
 describe Chemotion::SearchAPI do
   include_context 'api request authorization context'
 
-  let(:collection) { create(:collection, user: user) }
-  let(:other_collection) { create(:collection, user: user) }
-  let(:sample_a) { create(:sample, name: 'SampleA', creator: user) }
-  let(:sample_b) { create(:sample, name: 'SampleB', creator: user) }
-  let(:sample_c) { create(:sample, name: 'SampleC', creator: user) }
-  let(:sample_d) { create(:sample, name: 'SampleD', creator: user) }
-  let(:sample_e) { create(:sample, name: 'Methonol', creator: user, molfile: mof3000_two) }
-  let(:sample_f) { create(:sample, name: 'Dekan', creator: user, molfile: mof3000) }
-  let(:wellplate) { create(:wellplate, name: 'Wellplate', wells: [build(:well, sample: sample_a)]) }
-  let(:other_wellplate) { create(:wellplate, name: 'Other Wellplate', wells: [build(:well, sample: sample_b)]) }
-  let(:reaction) { create(:reaction, name: 'Reaction', samples: [sample_a, sample_b], creator: user) }
-  let(:invalid_reaction_with_duration) do
+  # let_it_be builds the fixtures below in a before_all hook that runs before the
+  # per-example config.before where PubChem is stubbed. Creating any sample fires a
+  # taggable callback that resolves the molecule CID against PubChem, so stub it here
+  # for the duration of fixture creation. Examples still get the full stubs from the
+  # global config.before.
+  before_all do
+    stub_request(:any, /pubchem\.ncbi\.nlm\.nih\.gov/).to_return(status: 200, body: '123456789', headers: {})
+  end
+
+  # These fixtures are read-only across every example (each example issues one search
+  # request and asserts on the response), so build them once per group with let_it_be
+  # instead of rebuilding the whole universe in the per-example before hook -- ~48s ->
+  # a few seconds. `user` overrides the shared context's let(:user) so the fixtures
+  # below can reference it at before_all time. Molfiles are defined before the samples
+  # that consume them.
+  let_it_be(:user) { create(:person) }
+  let_it_be(:collection) { create(:collection, user: user) }
+  let_it_be(:other_collection) { create(:collection, user: user) }
+  let_it_be(:mof3000) { Rails.root.join('spec/fixtures/mof_v3000_1.mol').read }
+  let_it_be(:mof3000_two) { Rails.root.join('spec/fixtures/mof_v3000_2.mol').read }
+  let_it_be(:sample_a) { create(:sample, name: 'SampleA', creator: user) }
+  let_it_be(:sample_b) { create(:sample, name: 'SampleB', creator: user) }
+  let_it_be(:sample_c) { create(:sample, name: 'SampleC', creator: user) }
+  let_it_be(:sample_d) { create(:sample, name: 'SampleD', creator: user) }
+  let_it_be(:sample_e) { create(:sample, name: 'Methonol', creator: user, molfile: mof3000_two) }
+  let_it_be(:sample_f) { create(:sample, name: 'Dekan', creator: user, molfile: mof3000) }
+  let_it_be(:wellplate) { create(:wellplate, name: 'Wellplate', wells: [build(:well, sample: sample_a)]) }
+  let_it_be(:other_wellplate) { create(:wellplate, name: 'Other Wellplate', wells: [build(:well, sample: sample_b)]) }
+  let_it_be(:reaction) { create(:reaction, name: 'Reaction', samples: [sample_a, sample_b], creator: user) }
+  let_it_be(:invalid_reaction_with_duration) do
     create(:reaction, name: 'invalid Reaction', creator: user, duration: 'Day(s)')
   end
-  let(:reaction_with_temperature) do
+  let_it_be(:reaction_with_temperature) do
     create(:reaction, name: 'reaction with temperature',
                       creator: user,
                       temperature: { data: [], userText: '21.24', valueUnit: '°C' })
   end
-  let(:reaction_with_negative_temperature) do
+  let_it_be(:reaction_with_negative_temperature) do
     create(:reaction, name: 'reaction with temperature',
                       creator: user,
                       temperature: { data: [], userText: '-21', valueUnit: '°C' })
   end
-
-  let(:invalid_reaction_with_temperature) do
+  let_it_be(:invalid_reaction_with_temperature) do
     create(:reaction, name: 'invalid reaction with temperature',
                       creator: user,
                       temperature: { data: [], userText: '-4 to rt', valueUnit: '°C' })
   end
+  let_it_be(:reaction_with_duration) do
+    create(:reaction, name: 'invalid Reaction', creator: user, duration: '1.33 Day(s)')
+  end
+  let_it_be(:other_reaction) { create(:reaction, name: 'Other Reaction', samples: [sample_c, sample_d], creator: user) }
+  let_it_be(:screen) { create(:screen, name: 'Screen') }
+  let_it_be(:other_screen) { create(:screen, name: 'Other Screen') }
+  let_it_be(:cell_line) do
+    create(:cellline_sample, name: 'another-cellline-search-example', collections: [collection])
+  end
 
-  let(:reaction_with_duration) { create(:reaction, name: 'invalid Reaction', creator: user, duration: '1.33 Day(s)') }
-  let(:other_reaction) { create(:reaction, name: 'Other Reaction', samples: [sample_c, sample_d], creator: user) }
-  let(:screen) { create(:screen, name: 'Screen') }
-  let(:other_screen) { create(:screen, name: 'Other Screen') }
-  let!(:cell_line) { create(:cellline_sample, name: 'another-cellline-search-example', collections: [collection]) }
-  let!(:mof3000) { Rails.root.join('spec/fixtures/mof_v3000_1.mol').read }
-  let!(:mof3000_two) { Rails.root.join('spec/fixtures/mof_v3000_2.mol').read }
-
-  let(:sbmm_sample_uniprot) do
+  let_it_be(:sbmm_sample_uniprot) do
     create(
       :sequence_based_macromolecule_sample,
       sequence_based_macromolecule: build(:uniprot_sbmm, systematic_name: 'Zoological Phenomenon Protein'),
@@ -54,7 +72,7 @@ describe Chemotion::SearchAPI do
       name: 'Test sample',
     )
   end
-  let(:sbmm_sample_modified) do
+  let_it_be(:sbmm_sample_modified) do
     create(
       :sequence_based_macromolecule_sample,
       sequence_based_macromolecule: build(
@@ -66,7 +84,7 @@ describe Chemotion::SearchAPI do
       user: user,
     )
   end
-  let(:device_description) do
+  let_it_be(:device_description) do
     create(:device_description, :with_ontologies, name: 'test device description', creator: user)
   end
 
@@ -226,6 +244,38 @@ describe Chemotion::SearchAPI do
         expect(parsed_json_response.dig('device_descriptions', 'ids')).to eq [device_description.id]
       end
     end
+
+    context 'when the request names no search method' do
+      let(:params) do
+        { selection: { elementType: :all, name: 'SampleA' }, collection_id: collection.id }
+      end
+
+      it 'finds nothing instead of raising' do
+        expect(response).to have_http_status(:created)
+        expect(parsed_json_response).to be_nil
+      end
+    end
+  end
+
+  describe 'POST /api/v1/search/all with an advanced param that has no table' do
+    let(:url) { '/api/v1/search/all' }
+    let(:params) do
+      {
+        selection: {
+          elementType: :advanced,
+          search_by_method: :advanced,
+          advanced_params: [
+            { link: '', match: 'ILIKE', field: { table: 'segments', column: 'name' }, value: 'SampleA' },
+          ],
+        },
+        collection_id: collection.id,
+      }
+    end
+
+    it 'returns no samples instead of raising' do
+      expect(response).to have_http_status(:created)
+      expect(parsed_json_response.dig('samples', 'totalElements')).to eq 0
+    end
   end
 
   describe 'POST /api/v1/search/advanced' do
@@ -297,6 +347,17 @@ describe Chemotion::SearchAPI do
         it 'returns the same sample' do
           expect(parsed_json_response.dig('samples', 'totalElements')).to eq 1
           expect(parsed_json_response.dig('samples', 'ids')).to eq [sample_a.id]
+        end
+      end
+
+      context 'when the advanced param has no table' do
+        let(:advanced_params) do
+          [{ link: '', match: 'ILIKE', field: { table: 'segments', column: 'name' }, value: search_term }]
+        end
+
+        it 'rejects the filter instead of raising' do
+          expect(response).to have_http_status(:created)
+          expect(parsed_json_response.dig('samples', 'error')).to include('is not allowed')
         end
       end
     end
@@ -682,4 +743,4 @@ describe Chemotion::SearchAPI do
     pending 'TODO: Add missing spec'
   end
 end
-# rubocop:enable RSpec/MultipleMemoizedHelpers, RSpec/MultipleExpectations, RSpec/NestedGroups
+# rubocop:enable RSpec/MultipleExpectations, RSpec/NestedGroups

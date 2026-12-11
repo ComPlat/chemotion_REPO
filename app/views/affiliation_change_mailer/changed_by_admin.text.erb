@@ -1,0 +1,13 @@
+<% if ENV['PUBLISH_MODE'] == 'staging' %>TESTING MODE
+<% end %>Dear <%= @user.name %>,
+
+A Chemotion Repository administrator (<%= @admin.name %>) has <%= @action %> one of your affiliations.
+
+<% if @before %><%= @action == 'removed' ? 'Removed' : 'Before' %>: <%= @before %>
+<% end %><% if @after %><%= @action == 'added' ? 'Added' : 'Now' %>: <%= @after %>
+<% end %>
+
+You can review your affiliations under Settings > Affiliations after logging in at <%= @root_url %>
+
+Publications that are already published keep the affiliations they were published with.
+If this change is not correct, please reply to this email.

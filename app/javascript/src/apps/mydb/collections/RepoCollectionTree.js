@@ -49,7 +49,7 @@ function CollectionTree({ isCollapsed }) {
     return () => CollectionStore.unlisten(onCollectionStoreChange);
   }, []);
 
-  const { lockedRoots, syncInRoots } = collections;
+  const { lockedRoots, syncInRoots, syncInRootsLoaded } = collections;
 
   const collectionGroups = [
     {
@@ -151,7 +151,9 @@ function CollectionTree({ isCollapsed }) {
                 </div>
               ) : (
                 <div className="tree-view_container">
-                  <div className="text-muted text-center p-2">Loading repository...</div>
+                  <div className="text-muted text-center p-2">
+                    {syncInRootsLoaded ? 'No repository collections' : 'Loading repository...'}
+                  </div>
                 </div>
               )}
             </Fragment>

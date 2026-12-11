@@ -1,8 +1,28 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button } from 'react-bootstrap';
 import ContactEmail from 'src/repo/chemrepo/core/ContactEmail';
+import UserStore from 'src/stores/alt/stores/UserStore';
+import UserActions from 'src/stores/alt/actions/UserActions';
 
 const sessSysInfoClosed = 'infoBarClosed';
+
+// UserStore seeds `currentUser` as null and only replaces it once
+// `UserActions.fetchCurrentUser` answers — with a user object when signed in, or
+// with `undefined` when the API replies 401 to an anonymous visitor. `null` is
+// therefore the only value still meaning "the user fetch has not reported yet".
+// The value, not the arrival of an event, is what marks it resolved: unrelated
+// UserStore updates (user labels, omniauth providers) emit as well and must not
+// be mistaken for the answer we are waiting on.
+const hasUserReported = (currentUser) => currentUser !== null;
+
+// Anonymous visitors have nowhere to persist a preference, so they always see
+// the banner apart from a within-session dismissal. Signed-in users see it until
+// they dismiss it for good, which lives in their profile.
+const isBannerVisibleFor = (currentUser) => {
+  if (currentUser) return !currentUser.profile?.data?.sys_info_dismissed;
+  return sessionStorage.getItem(sessSysInfoClosed) !== 'true';
+};
+
 const infoLink = (href, text) => {
   return (
     <a
@@ -16,24 +36,63 @@ const infoLink = (href, text) => {
 };
 
 function SysInfo({ onClose }) {
-  const [show, setShow] = useState(true);
+  // `null` until the user fetch reports: render nothing rather than flash the
+  // banner at a signed-in user who already dismissed it for good.
+  const [visible, setVisible] = useState(null);
+  const [currentUser, setCurrentUser] = useState(null);
+  const resolved = useRef(false);
 
   useEffect(() => {
-    const closed = sessionStorage.getItem(sessSysInfoClosed);
-    if (closed === 'true') {
-      setShow(false);
-      if (onClose) onClose();
-    }
+    const onUserChange = (state) => {
+      if (resolved.current || !hasUserReported(state.currentUser)) return;
+      // Resolve once. Later store updates must not re-open a banner the user
+      // has since closed.
+      resolved.current = true;
+
+      const user = state.currentUser || null;
+      const show = isBannerVisibleFor(user);
+      setCurrentUser(user);
+      setVisible(show);
+      // Home offsets its content by the banner's height, so it has to learn
+      // about a banner that never opens or it leaves an empty 60px slot.
+      if (!show && onClose) onClose();
+    };
+
+    // Navigation already issues fetchCurrentUser() for the page; only listen.
+    UserStore.listen(onUserChange);
+    return () => UserStore.unlisten(onUserChange);
   }, [onClose]);
 
-  const handleClose = () => {
-    setShow(false);
-    sessionStorage.setItem(sessSysInfoClosed, 'true');
+  const hide = () => {
+    setVisible(false);
     if (onClose) onClose();
   };
 
+  // Session-only: the banner returns on the next visit.
+  const handleClose = () => {
+    sessionStorage.setItem(sessSysInfoClosed, 'true');
+    hide();
+  };
+
+  // Permanent, per user. PUT /profiles deep-merges `data` but overwrites the
+  // sibling columns with whatever the payload carries, so the current values are
+  // resent — otherwise dismissing the banner would silently reset the user's
+  // display preferences and their curation level.
+  const handleDismissForever = () => {
+    const profile = currentUser?.profile;
+    UserActions.updateUserProfile({
+      data: { sys_info_dismissed: true },
+      show_external_name: profile?.show_external_name,
+      show_sample_name: profile?.show_sample_name,
+      show_sample_short_label: profile?.show_sample_short_label,
+      curation: profile?.curation,
+    });
+    hide();
+  };
+
+  // `visible` is null until resolved, which renders nothing just like false.
   return (
-    show && (
+    visible && (
       <div role="alert" className="alert alert-info mb-0">
         <div className="d-flex align-items-center w-100">
           <i className="fa fa-bullhorn me-3" aria-hidden="true">
@@ -84,6 +143,16 @@ function SysInfo({ onClose }) {
               </span>
             </div>
             <div className="d-flex justify-content-end">
+              {currentUser && (
+                <Button
+                  size="xsm"
+                  variant="info"
+                  className="me-2 text-nowrap"
+                  onClick={handleDismissForever}
+                >
+                  Don&apos;t show again
+                </Button>
+              )}
               <Button size="xsm" variant="info" onClick={handleClose}>
                 Close
               </Button>

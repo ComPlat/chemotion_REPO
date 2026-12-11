@@ -68,18 +68,23 @@ const renderAuthors = ({ creators, affiliationMap }) => {
   ));
 };
 
-const RecordRow = ({ rec, index, currentUser }) => {
+const RecordRow = ({
+  rec, index, currentUser, showComments,
+}) => {
   const [authorsExpanded, setAuthorsExpanded] = useState(false);
   const [commentExpanded, setCommentExpanded] = useState(false);
 
   const history = rec?.review?.history || [];
   const comment = [...history].reverse().find(h => h.comment)?.comment || '';
   const { element_id: recId, taggable_data: taggableData } = rec;
-  const { element_dois: dois = [] } = taggableData;
+  const { element_dois: dois = [], element_licenses: licenses = [] } = taggableData;
   const affiliationMap = AffiliationMap(taggableData.affiliation_ids, taggableData.affiliations);
   const states = { reviewed: {}, accepted: {}, pending: {} };
+  // element_licenses lists every submission, scheme-only reactions too; element_dois only
+  // the ones with a DOI. A bundle not refreshed since the state was added has only the latter.
+  const submissions = licenses.length > 0 && licenses.every(l => l.state) ? licenses : dois;
 
-  dois.forEach(item => {
+  submissions.forEach(item => {
     const { state, element_type: elementType } = item;
     if (!states[state]) states[state] = {};
     if (!states[state][elementType]) states[state][elementType] = 0;
@@ -102,6 +107,12 @@ const RecordRow = ({ rec, index, currentUser }) => {
             tabIndex={0}
         >
             {taggableData.label}
+            {taggableData.release_request && rec.state === 'pending' && (
+              <div className="small text-muted">
+                <i className="fa fa-clock-o me-1" aria-hidden="true" />
+                Release scheduled
+              </div>
+            )}
         </div>
 
         {/* LEAD RESEARCHER COLUMN */}
@@ -141,16 +152,18 @@ const RecordRow = ({ rec, index, currentUser }) => {
         </div>
 
         {/* COMMENT COLUMN */}
-        <div className="comment-col">
-            <div className={`comment-compact ${commentExpanded ? 'expanded' : ''}`}>
-                {comment}
-            </div>
-            {comment.length > 50 && (
-                <button className="toggle-btn" onClick={() => setCommentExpanded(!commentExpanded)}>
-                    {commentExpanded ? 'Show Less' : 'Show More'}
-                </button>
-            )}
-        </div>
+        {showComments && (
+          <div className="comment-col">
+              <div className={`comment-compact ${commentExpanded ? 'expanded' : ''}`}>
+                  {comment}
+              </div>
+              {comment.length > 50 && (
+                  <button className="toggle-btn" onClick={() => setCommentExpanded(!commentExpanded)}>
+                      {commentExpanded ? 'Show Less' : 'Show More'}
+                  </button>
+              )}
+          </div>
+        )}
     </div>
   );
 };
@@ -159,6 +172,7 @@ RecordRow.propTypes = {
   rec: PropTypes.object.isRequired,
   index: PropTypes.number.isRequired,
   currentUser: PropTypes.object.isRequired,
+  showComments: PropTypes.bool.isRequired,
 };
 
 function RepoEmbargoOverview(props) {
@@ -166,18 +180,22 @@ function RepoEmbargoOverview(props) {
 
   if (collections?.length === 0) return null;
 
+  // The review comments are for the reviewers and the submitters, not for the
+  // anonymous account a submitter hands out (the API leaves them out for it).
+  const showComments = currentUser?.type !== RepoConst.U_TYPE.ANONYMOUS;
+
   return (
-    <div className="repo-embargo-container">
+    <div className={`repo-embargo-container${showComments ? '' : ' without-comments'}`}>
       <div className="embargo-table-scroll-wrapper">
           <div className="embargo-table-header">
              <div>Embargo ID</div>
              <div>Contributor</div>
              <div>Authors &amp; Affiliations</div>
              <div>Overview</div>
-             <div>Comment</div>
+             {showComments && <div>Comment</div>}
           </div>
           {collections.map((m, index) =>
-            <RecordRow key={index} rec={m} index={index} currentUser={currentUser} />
+            <RecordRow key={index} rec={m} index={index} currentUser={currentUser} showComments={showComments} />
           )}
       </div>
     </div>

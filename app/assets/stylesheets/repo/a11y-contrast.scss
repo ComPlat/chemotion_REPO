@@ -1,0 +1,59 @@
+// Darker shades of the repository colours so text meets the WCAG 2.1 AA
+// contrast ratio of 4.5:1. Scoped to the public repository app, so the ELN
+// keeps the shared Chemstrap palette.
+$repo-a11y-link: #1b719d; // $chemstrap-blue on white/light blue
+$repo-a11y-heading: #3073ad; // #337ab7 on #f5f5f5
+$repo-a11y-muted: #6f6f6f; // #777 on #f5f5f5
+$repo-a11y-meta: #607881; // $chemstrap-graphite on white
+$repo-a11y-info: #387688; // btn-info text on #f2f5f7
+
+.repo-home-app {
+  // Dropdown items keep Bootstrap's colours: this rule outranks the white text
+  // of the active item and would leave it blue on the blue highlight.
+  a:not(.btn):not(.dropdown-item),
+  .btn-link,
+  .alert-info a {
+    color: $repo-a11y-link;
+  }
+
+  .btn-info {
+    color: $repo-a11y-info;
+  }
+
+  .repo-molecule-archive .card-header h3,
+  .repo-research-data .card-header h3,
+  .card-partners .home-title span {
+    color: $repo-a11y-heading;
+  }
+
+  // The stats and search-result rules nest deeply; !important beats them
+  // without copying their selector chains here.
+  .donut-col-label {
+    color: $repo-a11y-heading !important;
+  }
+
+  .donut-legend-lbl {
+    color: $repo-a11y-muted !important;
+  }
+
+  .repo-result-meta {
+    color: $repo-a11y-meta !important;
+  }
+
+  // Fading the affiliation line drops it below 4.5:1 again.
+  .repo-result-affiliation {
+    opacity: 1 !important;
+  }
+
+  // The darker link colour sits close to body text, so links inside running
+  // text are underlined to stay distinguishable without relying on colour.
+  p a:not(.btn),
+  address a,
+  .repo-info-content a {
+    text-decoration: underline;
+  }
+
+  .repo-navbar {
+    --repo-accent: #176cc0;
+  }
+}

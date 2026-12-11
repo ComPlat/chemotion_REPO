@@ -5,6 +5,7 @@ import { OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { contentToText } from 'src/utilities/quillFormat';
 import { instrumentText } from 'src/utilities/ElementUtils';
 import { getAttachmentFromContainer } from 'src/utilities/imageHelper';
+import { copyToClipboard } from 'src/utilities/clipboard';
 import AnalysisDOILink from 'src/repo/chemrepo/analysis/AnalysisDOILink';
 import AnalysisIDLink from 'src/repo/chemrepo/analysis/AnalysisIDLink';
 import MolViewerListBtn from 'src/components/viewer/MolViewerListBtn';
@@ -12,6 +13,7 @@ import Quill2Viewer from 'src/repo/others/Quill2Viewer';
 import RepoContainerDatasets from 'src/repo/repoHome/RepoContainerDatasets';
 import RepoPreviewImage from 'src/repo/chemrepo/common/RepoPreviewImage';
 import RepoPublicComment from 'src/repo/chemrepo/common/RepoPublicComment';
+import RepoRegenerateThumbnailsBtn from 'src/repo/chemrepo/common/RepoRegenerateThumbnailsBtn';
 import RepoUserComment from 'src/repo/chemrepo/common/RepoUserComment';
 
 // Constants
@@ -38,17 +40,13 @@ const ClickableClipboardContent = ({
   style = {},
 }) => {
   const handleCopy = () => {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(getClipboardText());
-    }
+    copyToClipboard(getClipboardText());
   };
 
   const handleKeyDown = e => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(getClipboardText());
-      }
+      copyToClipboard(getClipboardText());
     }
   };
 
@@ -117,6 +115,7 @@ const AnalysisRenderer = ({
   type,
   pageType,
   element,
+  hideDoi,
 }) => {
   /**
    * Renders the header section of the analysis panel
@@ -146,12 +145,14 @@ const AnalysisRenderer = ({
       pageType,
     };
 
-    const doiLink = <AnalysisDOILink analysis={analysis} isPublic={isPublic} />;
+    // An analysis of a scheme-only reaction keeps its DOI unregistered, so it is not shown.
+    const doiLink = hideDoi ? null : <AnalysisDOILink analysis={analysis} isPublic={isPublic} />;
     const crdLink = (
       <AnalysisIDLink
         analysis={analysis}
         isPublic={isPublic}
         insText={insText}
+        noLink={hideDoi}
       />
     );
 
@@ -186,6 +187,13 @@ const AnalysisRenderer = ({
                 title={kind}
                 element={element}
               />
+              {isReviewer && (
+                <RepoRegenerateThumbnailsBtn
+                  compact
+                  elementType="Container"
+                  elementId={analysis.id}
+                />
+              )}
               &nbsp;
               <RepoUserComment
                 isLogin={isLogin}
@@ -241,6 +249,7 @@ AnalysisRenderer.propTypes = {
   pageId: PropTypes.number,
   pageType: PropTypes.string,
   element: PropTypes.object,
+  hideDoi: PropTypes.bool,
 };
 
 AnalysisRenderer.defaultProps = {
@@ -251,6 +260,7 @@ AnalysisRenderer.defaultProps = {
   pageId: null,
   pageType: 'reactions',
   element: null,
+  hideDoi: false,
 };
 
 export default AnalysisRenderer;

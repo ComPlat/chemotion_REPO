@@ -1,9 +1,25 @@
 class PagesController < ApplicationController
+  JSON_LD = 'application/ld+json'.freeze
+  # JSON-LD is JSON, so a client asking for plain JSON gets it too.
+  PLAIN_JSON = 'application/json'.freeze
+  DATACITE_XML = 'application/vnd.datacite.datacite+xml'.freeze
+
   skip_before_action :authenticate_user!, only: %i[
     home about chemspectra chemspectra_editor directive root_page
   ]
 
-  def home; end
+  def home
+    publication = LandingPagePublicationResolver.call(request.path)
+    if publication
+      @landing_page = LandingPageMetadata.new(publication, base_url: request.base_url)
+      response.headers['Link'] = @landing_page.link_header
+      response.headers['Vary'] = 'Accept'
+      render_negotiated_metadata
+    end
+    # Rails takes application/json in Accept as the format, and would label
+    # the page with it when no record was sent.
+    self.formats = [:html] unless performed?
+  end
 
   def about; end
 
@@ -120,6 +136,35 @@ class PagesController < ApplicationController
 
 
   private
+
+  # Content negotiation on the landing page: a client that prefers JSON-LD or
+  # DataCite XML gets the record itself. Decided on Accept alone, since the
+  # glob route reads a DOI suffix like '.1' as a format. The media types are
+  # matched as strings: registering them would make Rails label every HTML
+  # page with them for a client that asks.
+  def render_negotiated_metadata
+    case (media_type = preferred_media_type)
+    when JSON_LD, PLAIN_JSON
+      json_ld = @landing_page.json_ld_script
+      if json_ld
+        render body: json_ld, content_type: media_type
+      elsif @landing_page.json_ld_url
+        # Not stored yet; the page itself never builds it.
+        redirect_to @landing_page.json_ld_url, status: :see_other
+      end
+    when DATACITE_XML
+      xml = @landing_page.publication.metadata_xml
+      render body: xml, content_type: DATACITE_XML if xml.present?
+    end
+  end
+
+  # request.accepts raises on a malformed type, which Rails answers with 406;
+  # such a client gets the page, as it did before negotiation.
+  def preferred_media_type
+    request.accepts.first&.to_s&.downcase
+  rescue ActionDispatch::Http::MimeNegotiation::InvalidType
+    nil
+  end
 
   def profile_params
     params.require(:profile).permit(:show_external_name, :show_sample_name, :show_sample_short_label, :curation, :data_orcid)

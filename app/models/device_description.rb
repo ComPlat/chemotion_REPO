@@ -143,10 +143,11 @@ class DeviceDescription < ApplicationRecord
   end
 
   def self.search_jsonb_label_filter(term, table, field)
+    quoted = ActiveRecord::Base.connection.quote(term)
     Arel.sql(
       'COALESCE(' \
       "(SELECT array_agg(DISTINCT elem->'data'->>'label') FROM #{table} s " \
-      "CROSS JOIN jsonb_array_elements(s.#{field}) elem WHERE elem->'data'->>'label' ILIKE '#{term}'), '{}'" \
+      "CROSS JOIN jsonb_array_elements(s.#{field}) elem WHERE elem->'data'->>'label' ILIKE #{quoted}), '{}'" \
       ')',
     )
   end

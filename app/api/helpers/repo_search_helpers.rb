@@ -22,8 +22,11 @@ module RepoSearchHelpers
     Rails.logger.error("Error suggest_pid: #{e.message}")
   end
 
+  # Binds `query`, matched as a literal label prefix: interpolated into the SQL, a quote in it could
+  # append SQL of its own, as in the find_adv_values Embargo lookup (aff860d84).
   def suggest_embargo(current_user, query)
-    cols = Collection.all_embargos(current_user.id).where("label like '#{query}%'").order(:label)
+    like = "#{ActiveRecord::Base.send(:sanitize_sql_like, query.to_s)}%"
+    cols = Collection.all_embargos(current_user.id).where('label LIKE ?', like).order(:label)
     suggestions = cols.map { |col| { name: col.label, search_by_method: 'embargo' } }
     { suggestions: suggestions }
   rescue StandardError => e
@@ -82,7 +85,7 @@ module RepoSearchHelpers
             FROM collections c
             INNER JOIN collections_samples cs ON cs.collection_id = c.id AND cs.sample_id = s.sid
             WHERE c.deleted_at IS NULL
-              AND c.ancestry IN (SELECT id::text FROM collections WHERE label = 'Published Elements')
+              AND #{RepoSearchFacetHelpers::PUBLISHED_ELEMENTS_ANCESTRY_EXISTS}
             ORDER BY c.position ASC
             LIMIT 1
           ) emb ON true
@@ -166,7 +169,7 @@ module RepoSearchHelpers
             FROM collections c
             INNER JOIN collections_reactions cr ON cr.collection_id = c.id AND cr.reaction_id = r.rid AND cr.deleted_at IS NULL
             WHERE c.deleted_at IS NULL
-              AND c.ancestry IN (SELECT id::text FROM collections WHERE label = 'Published Elements')
+              AND #{RepoSearchFacetHelpers::PUBLISHED_ELEMENTS_ANCESTRY_EXISTS}
             ORDER BY c.position ASC
             LIMIT 1
           ) emb ON true

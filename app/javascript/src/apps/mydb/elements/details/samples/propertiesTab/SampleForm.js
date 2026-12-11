@@ -21,6 +21,7 @@ import UIStore from 'src/stores/alt/stores/UIStore';
 import MoleculeFetcher from 'src/fetchers/MoleculesFetcher';
 import ButtonGroupToggleButton from 'src/components/common/ButtonGroupToggleButton';
 import SampleDetailsComponents from 'src/apps/mydb/elements/details/samples/propertiesTab/SampleDetailsComponents';
+import { permitOn } from 'src/components/common/uis';
 
 export default class SampleForm extends React.Component {
   constructor(props) {
@@ -227,7 +228,7 @@ export default class SampleForm extends React.Component {
   }
 
   drySolventCheckbox(sample) {
-    if (sample.can_update) {
+    if (permitOn(sample)) {
       return (
         <Form.Check
           id={`sample-dry-solvent-${sample.id}`}
@@ -243,7 +244,7 @@ export default class SampleForm extends React.Component {
   }
 
   decoupledCheckbox(sample) {
-    if (sample.can_update) {
+    if (permitOn(sample)) {
       return (
         <Form.Check
           id={`sample-decoupled-${sample.id}`}
@@ -315,7 +316,7 @@ export default class SampleForm extends React.Component {
         <Form.Label>Stereo abs</Form.Label>
         <Select
           name="stereoAbs"
-          isDisabled={!sample.can_update}
+          isDisabled={!permitOn(sample)}
           options={absOptions}
           onChange={this.updateStereoAbs}
           value={absOptions.find(({ value }) => value === absValue)}
@@ -347,7 +348,7 @@ export default class SampleForm extends React.Component {
         <Form.Label>Stereo rel</Form.Label>
         <Select
           name="stereoRel"
-          isDisabled={!sample.can_update}
+          isDisabled={!permitOn(sample)}
           options={relOptions}
           onChange={this.updateStereoRel}
           value={relOptions.find(({ value }) => value === relValue)}
@@ -394,7 +395,7 @@ export default class SampleForm extends React.Component {
             isClearable
             isInputEditable
             inputValue={moleculeNameInputValue}
-            isDisabled={!sample.can_update}
+            isDisabled={!permitOn(sample)}
             options={formattedOptions}
             onMenuOpen={() => this.openMolName(sample)}
             onChange={(selectedOption) => {
@@ -427,7 +428,7 @@ export default class SampleForm extends React.Component {
             formatCreateLabel={(inputValue) => `Create "${inputValue}"`}
             className="flex-grow-1"
           />
-          {this.structureEditorButton(!sample.can_update)}
+          {this.structureEditorButton(!permitOn(sample))}
         </InputGroup>
       </Form.Group>
     );
@@ -647,8 +648,8 @@ export default class SampleForm extends React.Component {
             this.setState({ sumFormula: newValue });
             this.handleFieldChanged(field, newValue);
           }}
-          disabled={disabled || !sample.can_update}
-          readOnly={disabled || !sample.can_update || readOnly}
+          disabled={disabled || !permitOn(sample)}
+          readOnly={disabled || !permitOn(sample) || readOnly}
         />
       </Form.Group>
     );
@@ -757,8 +758,8 @@ export default class SampleForm extends React.Component {
             const newValue = e.target.value;
             this.handleFieldChanged('xref_inventory_label', newValue);
           }}
-          disabled={!sample.can_update}
-          readOnly={!sample.can_update}
+          disabled={!permitOn(sample)}
+          readOnly={!permitOn(sample)}
         />
       </Form.Group>
     );
@@ -770,7 +771,7 @@ export default class SampleForm extends React.Component {
     return (
       <NumericInputUnit
         field="flash_point"
-        inputDisabled={!sample.can_update}
+        inputDisabled={!permitOn(sample)}
         onInputChange={
           (newValue, newUnit) => this.handleFieldChanged(field, newValue, newUnit)
         }
@@ -946,7 +947,7 @@ export default class SampleForm extends React.Component {
       || sample.gas_type === 'gas'
       || sample.gas_type === 'feedstock'
       || sample.contains_residues
-      || !sample.can_update;
+      || !permitOn(sample);
 
     const metricPrefixes = ['m', 'u', 'n'];
     const prefix = sample.metrics?.[3] && metricPrefixes.includes(sample.metrics[3])
@@ -978,7 +979,7 @@ export default class SampleForm extends React.Component {
    * @returns {JSX.Element} The rendered density display
    */
   totalMixtureDensity(sample) {
-    const isDisabled = !sample.can_update;
+    const isDisabled = !permitOn(sample);
 
     if (isDisabled) return null;
 
@@ -1058,7 +1059,7 @@ export default class SampleForm extends React.Component {
 
   sampleAmount(sample) {
     const belongsToWeightPercentageReaction = sample.weight_percentage > 0;
-    const isDisabled = !sample.can_update || belongsToWeightPercentageReaction;
+    const isDisabled = !permitOn(sample) || belongsToWeightPercentageReaction;
     const volumeBlocked = !sample.has_density && !sample.has_molarity;
 
     return (
@@ -1080,7 +1081,7 @@ export default class SampleForm extends React.Component {
   densityMolarityInput(sample) {
     const { densityMolarity } = this.state;
     const isPolymer = (sample.molfile || '').indexOf(' R# ') !== -1;
-    const isDisabled = !sample.can_update;
+    const isDisabled = !permitOn(sample);
     const polyDisabled = isPolymer || isDisabled;
 
     return (
@@ -1121,7 +1122,7 @@ export default class SampleForm extends React.Component {
           value={sample.description || ''}
           onChange={(e) => this.handleFieldChanged('description', e.target.value)}
           rows={2}
-          disabled={!sample.can_update}
+          disabled={!permitOn(sample)}
         />
       </Form.Group>
     );
@@ -1142,7 +1143,7 @@ export default class SampleForm extends React.Component {
         <Select
           name="sampleType"
           isClearable={false}
-          isDisabled={!sample.can_update}
+          isDisabled={!permitOn(sample)}
           value={selectedSampleType}
           onChange={(value) => this.handleSampleTypeChanged(value)}
           options={SampleTypesOptions}
@@ -1182,7 +1183,7 @@ export default class SampleForm extends React.Component {
       enableSampleDecoupled, sample = {}, customizableField, handleSampleChanged
     } = this.props;
     const isPolymer = (sample.molfile || '').indexOf(' R# ') !== -1;
-    const isDisabled = !sample.can_update;
+    const isDisabled = !permitOn(sample);
     const polyDisabled = isPolymer || isDisabled;
     const { selectedSampleType } = this.state;
 
@@ -1347,7 +1348,7 @@ export default class SampleForm extends React.Component {
           <SampleDetailsSolvents
             sample={sample}
             onChange={handleSampleChanged}
-            isDisabled={!sample.can_update}
+            isDisabled={!permitOn(sample)}
           />
         </Row>
 

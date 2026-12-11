@@ -56,6 +56,17 @@ class ChemotionRepoReviewingJob < ActiveJob::Base
       return
     end
     Message.create_msg_notification(args)
+  rescue StandardError => e
+    # Same reasoning as mail_users below: telling people about the new state is
+    # not what makes the state change real. On staging this job runs inline in
+    # Repo::Submission#submitting, where a failure here used to be reported to
+    # the submitter as a submission that could not be completed.
+    Delayed::Worker.logger.error <<~TXT
+      ---------  #{self.class.name}  notify_users error ------------
+        publication: #{publication&.id}, state: #{publication&.state}
+        Error Message:  #{e}
+      --------------------------------------------------------------------
+    TXT
   end
 
   def mail_users

@@ -30,6 +30,8 @@ const LicenseLegalCode = (cp) => {
   return <span><b>{presentLicense}</b>&nbsp;{presentHref === '' ? null : <a rel="noreferrer noopener" target="_blank" href={presentHref}>View Legal Code</a>}</span>;
 };
 
+const LICENSE_OPTIONS = ['CC BY-SA', 'CC BY', 'CC0', 'No License'].map((l) => ({ name: l, value: l, label: l }));
+
 class EmbargoCom extends Component {
   constructor(props) {
     super(props);
@@ -56,12 +58,7 @@ class EmbargoCom extends Component {
       { value: '-1', name: 'no', label: 'No embargo' },
       { value: '0', name: 'new', label: '--Create a new Embargo Bundle--' },
     ];
-    const licenses = [
-      { name: 'CC BY-SA', value: 'CC BY-SA', label: 'CC BY-SA' },
-      { name: 'CC BY', value: 'CC BY', label: 'CC BY' },
-      { name: 'CC0', value: 'CC0', label: 'CC0' },
-      { name: 'No License', value: 'No License', label: 'No License' }
-    ];
+    const licenses = LICENSE_OPTIONS;
 
     const bundles = defaultBundles.concat(this.props.opts);
     const description = [
@@ -147,6 +144,11 @@ class EmbargoCom extends Component {
         </Form>
         {embargoDesc}
         {deed}
+        {this.props.selectedValue === '-1' ? null : (
+          <p className="text-muted" style={{ marginTop: 15 }}>
+            An embargo bundle takes the most restrictive licence of its submissions.
+          </p>
+        )}
       </div >
     );
   }
@@ -162,13 +164,13 @@ EmbargoCom.propTypes = {
   cc0Deed: PropTypes.shape({
     consent1: PropTypes.bool.isRequired,
     consent2: PropTypes.bool.isRequired
-  })
+  }),
 };
 
 EmbargoCom.defaultProps = {
   opts: [],
   selectedLicense: 'CC BY-SA',
-  cc0Deed: { consent1: false, consent2: false }
+  cc0Deed: { consent1: false, consent2: false },
 };
 
 const PublishTypeAs = props => (
@@ -197,4 +199,6 @@ PublishTypeAs.defaultProps = {
   selected: 'full',
 };
 
-export { EmbargoCom, PublishTypeAs };
+export {
+  EmbargoCom, PublishTypeAs, LICENSE_OPTIONS,
+};

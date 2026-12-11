@@ -10,8 +10,10 @@ module Entities
       obj[:embargo] || ''
     end
 
+    # A scheme-only reaction's reserved DOI is never registered (Publication#public_doi).
     expose :taggable_data do |obj|
-      obj[:taggable_data] || {}
+      data = obj[:taggable_data] || {}
+      data['scheme_only'] == true ? data.except('doi') : data
     end
 
     expose :pub_id do |obj|

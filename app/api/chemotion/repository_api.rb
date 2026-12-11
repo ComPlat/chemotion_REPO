@@ -66,7 +66,9 @@ module Chemotion
           end
         end
         post do
-          embargo = Repo::EmbargoHandler.find_or_create_embargo(@embargo_id.to_i, current_user) if @embargo_id.to_i >= 0
+          if @embargo_id.to_i >= 0
+            embargo = Repo::EmbargoHandler.find_or_create_embargo(@embargo_id.to_i, current_user)
+          end
           assign_embargo(@element, embargo, current_user, @embargo_id.to_i.zero?)
         rescue StandardError => e
           { error: e.message }
@@ -89,12 +91,12 @@ module Chemotion
           end
         end
         resource :update do
+          # A compound's X-Vial number is set by the reviewers; reading the sample is not enough.
           after_validation do
+            error!('401 Unauthorized', 401) unless User.reviewer_ids.include?(current_user.id)
+
             @pub = ElementTag.find_by(taggable_type: 'Sample', taggable_id: params[:id])
             error!('404 No data found', 404) unless @pub
-
-            element_policy = ElementPolicy.new(current_user, @pub.taggable)
-            error!('401 Unauthorized', 401) unless element_policy.read? || User.reviewer_ids.include?(current_user.id)
           end
           post do
             update_compound(@pub, params, current_user)
@@ -123,7 +125,11 @@ module Chemotion
         post 'user_comment' do
           PublicationMailer.mail_user_comment(current_user, params[:id], params[:type], params[:pageId], params[:pageType], params[:comment]).deliver_now
         end
+        # Whoever can read the element may mail a comment on it (user_comment); the comment shown
+        # on its published page is the reviewers' to write.
         post 'reviewer' do
+          error!('401 Unauthorized', 401) unless User.reviewer_ids.include?(current_user.id)
+
           update_public_comment(params, current_user)
         end
       end
@@ -193,6 +199,59 @@ module Chemotion
           env['api.format'] = :binary
           content_type('application/zip, application/octet-stream')
           metadata_preview_zip(@root_publication, current_user)
+        end
+      end
+
+      # desc: data curation results of a reaction under review, for reviewers only
+      namespace :curation do
+        params do
+          requires :id, type: Integer, desc: 'Reaction id'
+        end
+        after_validation do
+          error!('401 Unauthorized', 401) unless @is_reviewer
+          @publication = Publication.find_by(element_type: 'Reaction', element_id: params[:id], ancestry: '/')
+          error!('404 Publication not found', 404) unless @publication
+        end
+
+        desc 'Curation runs of the reaction; an unfinished latest run is checked with the server now and then'
+        get do
+          latest = Repo::Curation.runs(@publication).last
+          begin
+            Repo::Curation.refresh_now_and_then(@publication, latest['run']) if Repo::Curation.enabled? && latest
+          rescue StandardError => e # the stored runs are still worth showing
+            Rails.logger.warn("[Curation] refresh pub #{@publication.id}: #{e.class} #{e.message}")
+          end
+          { enabled: Repo::Curation.enabled? && Repo::Curation.applies_to?(@publication),
+            runs: Repo::Curation.runs(@publication) }
+        end
+
+        desc 'Check the reaction again, as a new record on the curation server'
+        post :rerun do
+          error!('400 Curation is not enabled', 400) unless Repo::Curation.enabled?
+          error!('400 A scheme-only reaction is not checked', 400) unless Repo::Curation.applies_to?(@publication)
+          error!('400 The submission has been published', 400) if @publication.state == Publication::STATE_COMPLETED
+          error!('409 The latest check is still running', 409) if Repo::Curation.busy?(@publication)
+
+          Repo::Curation.start_run(@publication, 'manual')
+          { enabled: true, runs: Repo::Curation.runs(@publication) }
+        end
+      end
+
+      # desc: rebuild the old dataset thumbnails of a reaction, a sample or an analysis, for reviewers only
+      namespace :thumbnails do
+        params do
+          requires :id, type: Integer, desc: 'Element id'
+          requires :type, type: String, values: %w[Reaction Sample Container], desc: 'Element type'
+        end
+        after_validation do
+          error!('401 Unauthorized', 401) unless @is_reviewer
+          @attachments = ThumbnailRegeneration.published_attachments(params[:type], params[:id])
+          error!('404 Publication not found', 404) unless @attachments
+        end
+
+        desc 'Rebuild the thumbnails smaller than the configured size, of the element and all published under it'
+        post :regenerate do
+          ThumbnailRegeneration.regenerate_attachments(@attachments)
         end
       end
 
@@ -400,6 +459,13 @@ module Chemotion
         end
 
         post do
+          validate_embargo_choice(params[:embargo])
+          # Reserving its DOIs (put :dois) is still fine: the reaction's submission uses them.
+          if ENV['REPO_VERSIONING'] == 'true' && @sample.product_of_reaction_version?
+            error!('This sample is a product of a new reaction version: submit the reaction, ' \
+                   'the product is submitted with it.', 400)
+          end
+          refuse_resubmission(@sample)
           declared_params = declared(params, include_missing: false)
           SubmittingJob.send(perform_method, declared_params, 'Sample', @author_ids, current_user.id)
           @sample.reload
@@ -450,6 +516,8 @@ module Chemotion
           @author_ids |= current_user.group_leads.pluck(:id) if params[:addGroupLead]
         end
         post do
+          validate_embargo_choice(params[:embargo])
+          refuse_resubmission(@reaction)
           declared_params = declared(params, include_missing: false)
           declared_params[:scheme_only] = false
           SubmittingJob.send(perform_method, declared_params, 'Reaction', @author_ids, current_user.id)
@@ -460,6 +528,145 @@ module Chemotion
         put :dois do
           analysis_set_ids = @analysis_set&.map(&:id)
           reserve_reaction_dois(@reaction, @analysis_set, analysis_set_ids)
+        end
+      end
+
+      # desc: submit several samples and reactions at once, sharing the submission settings
+      namespace :publishBulk do
+        helpers SubmissionHelpers
+        helpers CollectionHelpers
+        helpers do
+          def find_bulk_element(type, id)
+            relation = type == 'Sample' ? :samples : :reactions
+            current_user.send(relation).find_by(id: id) ||
+              current_user.versions_collection.send(relation).find_by(id: id)
+          end
+
+          def bulk_analyses(element, analyses_ids)
+            own = element.analyses.where(id: analyses_ids).to_a + element.links.where(id: analyses_ids).to_a
+            return own.uniq unless element.is_a?(Reaction)
+
+            sample_ids = element.samples.flat_map { |s| s.analyses.ids + s.links.ids }
+            (own + Container.where(id: sample_ids & analyses_ids).to_a).uniq
+          end
+
+          def validate_bulk_element(entry, reaction_ids)
+            element = find_bulk_element(entry[:type], entry[:id])
+            label = "#{entry[:type]} #{element&.short_label || entry[:id]}"
+            error!("You do not have permission to publish #{label}", 403) unless element
+            refuse_resubmission(element, label)
+            validate_bulk_product(element, label, reaction_ids)
+
+            analyses = bulk_analyses(element, entry[:analysesIds])
+            ols_validation(analyses)
+            error!("No analysis data available for publication of #{label}", 404) if analyses.empty?
+
+            validate_bulk_version(element, label) if ENV['REPO_VERSIONING'] == 'true'
+            element
+          end
+
+          # One message for the whole submission; each element still gets its own
+          # once it has been submitted or has failed.
+          def notify_bulk_submitted(labels)
+            notify_submitting(current_user, "Your submission of #{labels.join(', ')} is currently being processed. " \
+                                            'You will receive a notification for each element upon completion.')
+          rescue StandardError => e
+            Publication.repo_log_exception(e, { user: current_user.id })
+          end
+
+          # Each element once, and a sample not also as a material of a selected
+          # reaction: submitting the reaction copies every sample of it, so the
+          # sample would be submitted a second time on its own.
+          def validate_bulk_selection(elements)
+            keys = elements.map { |e| [e[:type], e[:id]] }
+            error!('An element is selected twice', 400) if keys.uniq.size < keys.size
+
+            ids = ->(type) { keys.select { |t, _| t == type }.map(&:last) }
+            sample, reaction = ReactionsSample.joins(:reaction, :sample)
+                                              .where(reaction_id: ids.call('Reaction'), sample_id: ids.call('Sample'))
+                                              .pick('samples.short_label', 'reactions.short_label')
+            return unless sample
+
+            error!("Sample #{sample} is submitted with reaction #{reaction}: deselect it", 400)
+          end
+
+          # A product goes with its reaction, or on its own from its own publish panel.
+          # With its reaction selected, validate_bulk_selection says it goes with it.
+          def validate_bulk_product(element, label, reaction_ids)
+            return unless element.is_a?(Sample)
+
+            products = element.reactions_as_product
+            return if !products.exists? || products.exists?(id: reaction_ids)
+
+            error!("#{label} is a reaction product: submit it from its own publish panel", 400)
+          end
+
+          # The same refusals the single-element endpoints make for a new version.
+          def validate_bulk_version(element, label)
+            if element.is_a?(Sample) && element.product_of_reaction_version?
+              error!("#{label} is a product of a new reaction version: submit the reaction instead", 400)
+            end
+
+            previous_version = element.tag&.taggable_data&.dig('previous_version')
+            return unless previous_version && previous_version['license'] != params[:license]
+
+            error!("License does not match the previous version of #{label}", 400)
+          end
+        end
+
+        desc 'Resolve the samples and reactions selected in the element list'
+        params do
+          requires :ui_state, type: Hash do
+            requires :collection_id, type: Integer
+            optional :is_sync_to_me, type: Boolean, default: false
+            optional :sample, type: Hash
+            optional :reaction, type: Hash
+          end
+        end
+        post :selection do
+          ui_state = params[:ui_state]
+          cid = fetch_collection_id_w_current_user(ui_state[:collection_id], ui_state[:is_sync_to_me])
+          # Ordered, so that a selection over the modal's cap is cut at the same place each time.
+          sample_ids = Sample.by_collection_id(cid).by_ui_state(ui_state[:sample]).for_user(current_user.id)
+                             .order(:id).ids
+          # Products go with their reaction or on their own panel, never in a bulk submission.
+          products = ReactionsProductSample.joins(:reaction).where(sample_id: sample_ids)
+                                           .pluck(:sample_id, 'reactions.short_label')
+          {
+            samples: sample_ids,
+            reactions: Reaction.by_collection_id(cid).by_ui_state(ui_state[:reaction]).for_user(current_user.id)
+                               .order(:id).ids,
+            products: products.each_with_object({}) { |(id, label), acc| (acc[id] ||= []) << label },
+          }
+        end
+
+        desc 'Submit several samples and reactions with the same authors, licence and embargo'
+        params do
+          use :publish_bulk_params
+        end
+        post do
+          error!('No element selected', 400) if params[:elements].empty?
+          validate_embargo_choice(params[:embargo])
+          reaction_ids = params[:elements].select { |e| e[:type] == 'Reaction' }.pluck(:id)
+          found = params[:elements].map { |entry| validate_bulk_element(entry, reaction_ids) }
+          validate_bulk_selection(params[:elements])
+
+          author_ids = coauthor_validation(params[:coauthors])
+          author_ids = [current_user.id] + author_ids if params[:addMe]
+          author_ids |= current_user.group_leads.pluck(:id) if params[:addGroupLead]
+          error!('At least one author is required', 400) if author_ids.empty?
+
+          # Tagged before the job runs: outside production it runs right here, and
+          # a failed element's pending tag is cleared by the job, not after it.
+          elements = params[:elements].zip(found).map do |entry, element|
+            tag_as_submitted(element)
+            { type: entry[:type], id: entry[:id], short_label: element.short_label }
+          end
+          notify_bulk_submitted(elements.pluck(:short_label))
+
+          declared_params = declared(params, include_missing: false)
+          BulkSubmittingJob.send(perform_method, declared_params, author_ids, current_user.id)
+          { elements: elements }
         end
       end
 
@@ -475,6 +682,12 @@ module Chemotion
           @reaction = current_user.versions_collection.reactions.find_by(id: params[:id]) unless @reaction
           error!('You do not have permission to publish this reaction', 404) unless @reaction
 
+          # Analyses are optional for a scheme-only reaction. Those sent along are
+          # published with it, and like the scheme their DOIs are never registered.
+          ids = params[:analysesIds]
+          ols_validation(@reaction.analyses.where(id: ids) |
+                         Container.where(id: @reaction.samples.flat_map { |s| s.analyses.ids } & ids))
+
           @author_ids = if params[:addMe]
             [current_user.id] + coauthor_validation(params[:coauthors])
           else
@@ -482,6 +695,8 @@ module Chemotion
           end
         end
         post do
+          validate_embargo_choice(params[:embargo])
+          refuse_resubmission(@reaction)
           declared_params = declared(params, include_missing: false)
           declared_params[:scheme_only] = true
           SubmittingJob.send(perform_method, declared_params, 'Reaction', @author_ids, current_user.id)
@@ -510,18 +725,28 @@ module Chemotion
           if params[:type] == 'containers'
             @element =  current_user.versions_collection.send(:"#{params[:parent_type]}s").find_by(id: params[:parent_id], created_by: current_user.id)
           else
-            @element = Collection.public_collection.send(@element_type).find_by(id: @id, created_by: current_user.id)
+            # scheme-only reactions are published into their own collection, not the public one
+            scheme_only_reaction = @scheme_only && @element_type == 'reactions'
+            published =
+              scheme_only_reaction ? Collection.scheme_only_reactions_collection : Collection.public_collection
+            # nil when this instance has no scheme-only reactions collection
+            @element = published&.send(@element_type)&.find_by(id: @id, created_by: current_user.id)
           end
           error!('401 Unauthorized', 401) unless @element
 
           ## Analysis only
           if params[:type] == 'containers'
+            # the link must belong to the element and point at the requested analysis
             @link = @element.links.find_by(id: params[:link_id]) if params[:link_id]
-            error!('401 Unauthorized', 401) unless @link or @link&.extended_metadata['target_id'] != params[:id]
+            target_matches = @link&.extended_metadata&.dig('target_id').to_s == params[:id].to_s
+            error!('401 Unauthorized', 401) unless @link && target_matches
 
-            # look for the actual container
+            # The analysis has to be the user's own, under a sample or reaction. The link's target
+            # is written by the element update API, so it says which analysis to version, not whose.
             @analysis = Container.find_by(id: params[:id])
-            error!('401 Unauthorized', 401) unless @analysis
+            root = @analysis&.root_element
+            owned = (root.is_a?(Sample) || root.is_a?(Reaction)) && root.created_by == current_user.id
+            error!('401 Unauthorized', 401) unless owned
           end
 
           ## Product only
@@ -540,137 +765,6 @@ module Chemotion
 
           VersioningJob.send(method, params[:type], @element, @parent, @analysis, @link, current_user, @scheme_only)
           { newVerCol: current_user.version_sync_collection }
-        end
-      end
-
-      namespace :createNewSampleVersion do
-        desc 'Create a new version of a published Sample'
-        params do
-          requires :sampleId, type: Integer, desc: 'Sample Id'
-          optional :reactionId, type: Integer, desc: 'Reaction Id'
-        end
-
-        after_validation do
-          error!('400 type not supported', 400) if ENV['REPO_VERSIONING'] != 'true'
-
-          # look for the sample in all public samples created by the current user
-          @sample = Collection.public_collection.samples.find_by(id: params[:sampleId], created_by: current_user.id)
-          error!('401 Unauthorized', 401) unless @sample
-
-          # look for an optional reaction in the public collection or the versions_collection of the current user
-          unless params[:reactionId].nil?
-            @reaction = Collection.public_collection.reactions.find_by(id: params[:reactionId])
-            unless @reaction
-              @reaction = current_user.versions_collection.reactions.find_by(id: params[:reactionId])
-            end
-
-            error!('400 reaction not found', 404) unless @reaction
-            error!('400 sample not part of reaction', 404) unless @reaction.samples.find_by(id: @sample.id)
-          end
-        end
-
-        post do
-          new_sample = Repo::VersionHandler.create_new_sample_version(@sample, @reaction, current_user)
-          entities = Entities::SampleEntity.represent(new_sample, serializable: true)
-          {
-            sample: entities,
-            message: ENV['PUBLISH_MODE'] ? "publication on: #{ENV['PUBLISH_MODE']}" : 'publication off'
-          }
-        end
-      end
-
-      namespace :createNewReactionVersion do
-        desc 'Create a new version of a published Sample'
-        params do
-          requires :reactionId, type: Integer, desc: 'Reaction Id'
-        end
-        after_validation do
-          error!('400 type not supported', 400) if ENV['REPO_VERSIONING'] != 'true'
-
-          @scheme_only = false
-          @reaction = Collection.public_collection.reactions.find_by(id: params[:reactionId], created_by: current_user.id)
-          error!('401 Unauthorized', 401) unless @reaction
-        end
-        post do
-          method = params[:is_async] ? :perform_later : :perform_now
-          method = :perform_now unless ENV['PUBLISH_MODE'] == 'production'
-
-          VersioningJob.send(method, @reaction, current_user, @scheme_only)
-          { newVerCol: current_user.version_sync_collection }
-        end
-      end
-
-      namespace :createNewReactionSchemeVersion do
-        desc 'Create a new version of a published scheme only reaction'
-        params do
-          requires :reactionId, type: Integer, desc: 'Reaction Id'
-        end
-
-        after_validation do
-          error!('400 type not supported', 400) if ENV['REPO_VERSIONING'] != 'true'
-
-          @scheme_only = true
-          @reaction = Collection.scheme_only_reactions_collection.reactions.find_by(id: params[:reactionId], created_by: current_user.id)
-          error!('401 Unauthorized', 401) unless @reaction
-        end
-
-        post do
-          new_reaction = Repo::VersionHandler.create_new_reaction_version
-          {
-            reaction: Entities::ReactionEntity.represent(new_reaction, serializable: true),
-            message: ENV['PUBLISH_MODE'] ? "publication on: #{ENV['PUBLISH_MODE']}" : 'publication off'
-          }
-        end
-      end
-
-      namespace :createAnalysisVersion do
-        desc 'Create a new version of a linked analysis'
-        params do
-          requires :analysisId, type: Integer, desc: 'Analysis Id'
-          requires :linkId, type: Integer, desc: 'Link Id'
-          requires :parentType, type: String, desc: 'Parent Type'
-          requires :parentId, type: Integer, desc: 'Parent Id'
-        end
-
-        after_validation do
-          error!('400 type not supported', 400) if ENV['REPO_VERSIONING'] != 'true'
-
-          # look for the element in the versions samples/reactions created by the current user
-          if params[:parentType] == 'sample'
-            @element =  current_user.versions_collection.samples.find_by(id: params[:parentId], created_by: current_user.id)
-          elsif params[:parentType] == 'reaction'
-            @element =  current_user.versions_collection.reactions.find_by(id: params[:parentId], created_by: current_user.id)
-          end
-          error!('401 Unauthorized', 401) unless @element
-
-          # look for the link in the containers links (mainly for validation)
-          @link = @element.links.find_by(id: params[:linkId])
-          error!('401 Unauthorized', 401) unless @link or @link&.extended_metadata['target_id'] != params[:analysisId]
-
-          # look for the actual container
-          @analysis = Container.find_by(id: params[:analysisId])
-          error!('401 Unauthorized', 401) unless @analysis
-        end
-
-        post do
-          # duplicate the linked container for the element
-          Repo::VersionHandler.create_new_container_version(@element, @analysis, current_user)
-
-          # remove the link
-          Container.destroy(@link.id)
-
-          # return the sample or the reaction
-          if params[:parentType] == 'sample'
-            {
-              sample: SampleSerializer.new(@element).serializable_hash.deep_symbolize_keys,
-              message: ENV['PUBLISH_MODE'] ? "publication on: #{ENV['PUBLISH_MODE']}" : 'publication off'
-            }
-          elsif params[:parentType] == 'reaction'
-            {
-              reaction: Entities::ReactionEntity.represent(@element, serializable: true),
-              message: ENV['PUBLISH_MODE'] ? "publication on: #{ENV['PUBLISH_MODE']}" : 'publication off'
-            }
-          end
         end
       end
 
@@ -910,29 +1004,98 @@ module Chemotion
           end
         end
 
+        # Declared ahead of the endpoints: an endpoint only gets the helpers declared before it.
+        helpers do
+          # The namespace check above lets anonymous embargo accounts read the bundle; changing
+          # it - its metadata, its entries, its accounts - is for the reviewers and the submitters.
+          def authorize_bundle_edit!
+            col_pub = @embargo_collection.publication
+            error!('404 No publication found', 404) if col_pub.nil?
+            error!('401 Unauthorized', 401) unless User.reviewer_ids.include?(current_user.id) ||
+                                                   col_pub.submitted_by?(current_user)
+          end
+
+          # The contributor shown in the authors modal can be another submitter of the bundle, whose
+          # affiliations are not a submitter's to change: only a reviewer applies anyone's.
+          def authorize_bundle_contributor!(contributor)
+            return if contributor.nil? || User.reviewer_ids.include?(current_user.id)
+
+            error!('401 Unauthorized', 401) unless contributor[:id] == current_user.id
+          end
+        end
+
         get :list do
           embargo_list(@embargo_collection, current_user)
         end
 
         post :account do
+          authorize_bundle_edit!
           create_anonymous_user(@embargo_collection, current_user)
         end
 
+        # Only requests the release; EmbargoReleaseJob runs it at night.
         post :release do
-          Repo::EmbargoHandler.release_embargo(@embargo_collection.id, current_user.id)
+          Repo::EmbargoReleaseRequest.request(@embargo_collection.id, current_user.id)
+        end
+
+        post :cancel_release do
+          authorize_bundle_edit!
+          Repo::EmbargoReleaseRequest.cancel(@embargo_collection.id, current_user.id)
         end
 
         post :delete do
+          authorize_bundle_edit!
           Repo::EmbargoHandler.delete(@embargo_collection.id, current_user.id)
         end
 
         post :refresh do
           col_pub = @embargo_collection.publication
           col_pub&.refresh_embargo_metadata
-          col_pub
+          col_pub&.seen_by(current_user)
+        end
+
+        desc "Apply one author list, the contributor's affiliations, or both to every submission of an embargo bundle"
+        params do
+          use :bundle_authors_params
+        end
+        post :authors do
+          authorize_bundle_edit!
+          # include_missing: false, or a left-out half would come back as [] / {} and read as given.
+          args = declared(params, include_missing: false)
+          authorize_bundle_contributor!(args[:contributor])
+          Repo::EmbargoAuthors.new(@embargo_collection, args[:creators], current_user,
+                                   contributor: args[:contributor]).apply
+        end
+
+        desc 'List the references of the submissions of an embargo bundle'
+        params do
+          requires :collection_id, type: Integer, desc: 'Embargo Collection Id'
+        end
+        get :references do
+          Repo::EmbargoReferences.new(@embargo_collection, current_user).list
+        end
+
+        desc 'Put one reference on every submission of an embargo bundle'
+        params do
+          use :bundle_reference_params
+        end
+        post :references do
+          authorize_bundle_edit!
+          Repo::EmbargoReferences.new(@embargo_collection, current_user).apply(declared(params)[:ref])
+        end
+
+        desc 'Remove one reference from every submission of an embargo bundle'
+        params do
+          requires :collection_id, type: Integer, desc: 'Embargo Collection Id'
+          requires :literature_id, type: Integer, desc: 'Literature id of the reference'
+        end
+        delete :references do
+          authorize_bundle_edit!
+          Repo::EmbargoReferences.new(@embargo_collection, current_user).remove(params[:literature_id])
         end
 
         post :move do
+          authorize_bundle_edit!
           begin
             move_embargo(@embargo_collection, params, current_user)
           rescue StandardError => e

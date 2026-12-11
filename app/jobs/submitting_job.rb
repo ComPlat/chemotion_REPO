@@ -4,8 +4,16 @@ class SubmittingJob < ApplicationJob
   include ActiveJob::Status
   queue_as :submitting
 
+  # The submission already told the submitter and logged it; a failed job left
+  # in the queue would only invite someone to rerun it.
+  discard_on Repo::Submission::DuplicateSubmissionError
+
   def max_attempts
     1
+  end
+
+  def destroy_failed_jobs?
+    false
   end
 
   def perform(params, type, author_ids, current_user_id)

@@ -6,6 +6,7 @@ import {
   Container, Card, Row, Col, Form, Button, Alert
 } from 'react-bootstrap';
 import UsersFetcher from 'src/fetchers/UsersFetcher';
+import UserActions from 'src/stores/alt/actions/UserActions';
 import InventoryLabelSettings from 'src/apps/settings/InventoryLabelSettings';
 import ScifinderCredential from 'src/apps/scifinderCredential/ScifinderCredential';
 import UserSetting from 'src/components/structureEditor/UserSetting';
@@ -14,6 +15,7 @@ import UserCounter from 'src/apps/userCounter/UserCounter';
 import { TwoFactorSettings } from 'src/apps/userSettings/TwoFA';
 import { AccountSettings, DeleteSettings } from 'src/apps/userSettings/UserSettings';
 import Affiliations from 'src/apps/userSettings/Affiliations';
+import RepoAdminAffiliations from 'src/repo/chemrepo/user/RepoAdminAffiliations';
 
 function AuthenticationSettings({ currentUser }) {
   return (
@@ -39,6 +41,9 @@ function ProfileSettings({ currentUser }) {
   const [reactionsCount, setReactionsCount] = useState(currentUser.counters?.reactions || 0);
   const [inboxAuto, setInboxAuto] = useState(currentUser.profile?.data.inbox_auto !== false);
   const [inboxManual, setInboxManual] = useState(currentUser.profile?.data.inbox_manual);
+  const [notificationPopup, setNotificationPopup] = useState(
+    currentUser.profile?.data?.notification_popup === true
+  );
   const [curation, setCuration] = useState(currentUser.profile?.curation || 1);
   const [orcidValue, setOrcidValue] = useState(currentUser.orcid || '');
   const [orcidSaving, setOrcidSaving] = useState(false);
@@ -97,6 +102,25 @@ function ProfileSettings({ currentUser }) {
         });
     }
   }, [inboxAuto, inboxManual]);
+
+  // PUT /profiles deep-merges `data` but overwrites the sibling columns with
+  // whatever the payload carries (`curation` even defaults to 2 when absent),
+  // so the current values are resent. Going through UserActions keeps
+  // UserStore.profile current, which is what NoticeButton reads.
+  const handleNotificationSubmit = useCallback((e) => {
+    e.preventDefault();
+
+    const { profile } = currentUser;
+    UserActions.updateUserProfile({
+      data: { notification_popup: notificationPopup },
+      show_external_name: profile?.show_external_name,
+      show_sample_name: profile?.show_sample_name,
+      show_sample_short_label: profile?.show_sample_short_label,
+      curation: profile?.curation,
+    });
+    setSuccessMessage('Settings updated successfully!');
+    setSuccessPosition('notification');
+  }, [notificationPopup, currentUser]);
 
   const handleOrcidSubmit = useCallback((e) => {
     e.preventDefault();
@@ -316,6 +340,43 @@ function ProfileSettings({ currentUser }) {
       </Card>
 
       <Card>
+        <Card.Header>Notifications</Card.Header>
+        <Card.Body>
+          <Form onSubmit={handleNotificationSubmit}>
+            <Row className="mb-3">
+              <Form.Label column className="col-form-label col-3 offset-3">
+                Show new notifications as pop-up messages
+                <div className="text-muted fw-normal">
+                  When off, new notifications only show on the bell icon and in
+                  the Notifications list. A report that finishes while the app is
+                  open still pops up.
+                </div>
+              </Form.Label>
+              <Col className="col-4">
+                <Form.Check
+                  type="switch"
+                  id="notification_popup"
+                  onChange={(e) => setNotificationPopup(e.target.checked)}
+                  checked={notificationPopup}
+                />
+              </Col>
+            </Row>
+
+            <Row>
+              <Col className="offset-8">
+                <Button type="submit" variant="primary">Update user profiles</Button>
+              </Col>
+            </Row>
+          </Form>
+          {successMessage && successPosition === 'notification' && (
+            <Alert variant="success">
+              {successMessage}
+            </Alert>
+          )}
+        </Card.Body>
+      </Card>
+
+      <Card>
         <Card.Header>Curation</Card.Header>
         <Card.Body>
           <Form onSubmit={handleProfileSubmit}>
@@ -370,6 +431,7 @@ ProfileSettings.propTypes = {
       data: PropTypes.shape({
         inbox_auto: PropTypes.bool,
         inbox_manual: PropTypes.bool,
+        notification_popup: PropTypes.bool,
       })
     }).isRequired,
   }).isRequired,
@@ -409,6 +471,9 @@ function AccountProfile({ currentUser, closeSettings }) {
     }
     if (currentSettings === 'affiliations') {
       return <AffiliationsSettings />;
+    }
+    if (currentSettings === 'user_affiliations' && currentUser.is_repo_admin) {
+      return <RepoAdminAffiliations />;
     }
     return null;
   };
@@ -470,6 +535,17 @@ function AccountProfile({ currentUser, closeSettings }) {
                 Affiliations
               </button>
             </li>
+            {currentUser.is_repo_admin && (
+              <li>
+                <button
+                  type="button"
+                  style={buttonStyle}
+                  onClick={() => setCurrentSettings('user_affiliations')}
+                >
+                  User Affiliations
+                </button>
+              </li>
+            )}
           </ul>
         </div>
         <Col>
@@ -485,6 +561,7 @@ function AccountProfile({ currentUser, closeSettings }) {
 AccountProfile.propTypes = {
   closeSettings: PropTypes.func.isRequired,
   currentUser: PropTypes.shape({
+    is_repo_admin: PropTypes.bool,
     email: PropTypes.string.isRequired,
     unconfirmed_email: PropTypes.string.isRequired,
     initials: PropTypes.string.isRequired,

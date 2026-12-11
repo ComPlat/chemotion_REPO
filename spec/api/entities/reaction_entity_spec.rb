@@ -78,6 +78,18 @@ describe Entities::ReactionEntity do
         expect(grape_entity_as_hash[:variations]).to match_array(reaction.variations.map(&:deep_symbolize_keys))
       end
 
+      it 'returns the volume as a number' do
+        reaction.update!(volume: 0.05)
+
+        expect(grape_entity_as_hash[:volume]).to be_a(Float).and eq(0.05)
+      end
+
+      it 'returns a nil volume as nil' do
+        reaction.update!(volume: nil)
+
+        expect(grape_entity_as_hash[:volume]).to be_nil
+      end
+
       it 'returns a reaction with products' do
         expect(grape_entity_as_hash[:products]).not_to be_empty
       end

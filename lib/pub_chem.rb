@@ -6,6 +6,7 @@ module PubChem
 
   # debug_output $stderr
   PUBCHEM_HOST = 'pubchem.ncbi.nlm.nih.gov'
+  DEPOSITOR_NAME = 'Chemotion'
 
   def self.http_s
     (Rails.env.test? && 'http://') || 'https://'
@@ -53,7 +54,8 @@ module PubChem
       headers: { 'Content-Type' => 'application/x-www-form-urlencoded' },
       body: { 'inchikey' => "#{inchikeys.join(',')}" },
     }
-    HTTParty.post(http_s + PUBCHEM_HOST + '/rest/pug/compound/inchikey/record/JSON', options).body
+    response = HTTParty.post(http_s + PUBCHEM_HOST + '/rest/pug/compound/inchikey/record/JSON', options)
+    response.success? ? response.body : nil
   rescue StandardError => e
     Rails.logger.error ["with inchikey: #{inchikeys}", e.message, *e.backtrace].join($INPUT_RECORD_SEPARATOR)
     nil
@@ -285,6 +287,19 @@ module PubChem
       results[ink] = { 'cid' => cid, 'names' => names }
     end
     results
+  end
+
+  def self.get_sid_from_doi(doi)
+    options = { timeout: 10,
+                headers: { 'Content-Type' => 'application/x-www-form-urlencoded' },
+                body: { 'sourceid' => doi } }
+    resp = HTTParty.post(http_s + PUBCHEM_HOST + '/rest/pug/substance/sourceid/' + DEPOSITOR_NAME + '/sids/TXT', options)
+    return nil unless resp.success?
+
+    resp.body.presence&.strip
+  rescue StandardError => e
+    Rails.logger.error "[RESCUE EXCEPTION] of [get_sid_from_doi] with doi [#{doi}], exception [#{e.inspect}]"
+    nil
   end
 
   private

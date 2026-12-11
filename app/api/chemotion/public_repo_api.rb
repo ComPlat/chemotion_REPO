@@ -21,6 +21,15 @@ module Chemotion
         end
       end
 
+      desc 'Serve the vendored ChemDCAT-AP JSON-LD context'
+      get 'chemdcat_context' do
+        content_type 'application/ld+json'
+        env['api.format'] = :binary
+        header 'Cache-Control', 'public, max-age=86400'
+        header 'X-ChemDCAT-AP-Version', JsonLd::ChemDcatApService::CONTEXT_VERSION
+        File.read(Rails.root.join('app/services/json_ld/contexts/chem_dcat_ap.context.jsonld'))
+      end
+
       resource :pid do
         params do
           requires :id, type: Integer
@@ -125,7 +134,8 @@ module Chemotion
             ).distinct
           end
           def query_embargo(name)
-            Collection.all_embargos(current_user&.id).where("LOWER(label) ILIKE '#{ActiveRecord::Base.send(:sanitize_sql_like, params[:name])}%'").limit(10)
+            like = "#{ActiveRecord::Base.send(:sanitize_sql_like, name.to_s.downcase)}%"
+            Collection.all_embargos(current_user&.id).where('LOWER(label) ILIKE ?', like).limit(10)
             .select(
               <<~SQL
               id as key, label, label as name
@@ -135,7 +145,9 @@ module Chemotion
         end
         desc 'Find top 3 matched advanced values'
         params do
-          requires :name, type: String, allow_blank: false, regexp: /^[\w]+([\w -]*)*$/
+          # \A and \z, not ^ and $, which accept a value if any one of its lines matches. No nested
+          # quantifier either: /^[\w]+([\w -]*)*$/ backtracked exponentially on 'aaa...a!'.
+          requires :name, type: String, allow_blank: false, regexp: /\A\w[\w -]*\z/
           requires :adv_type, type: String, allow_blank: false, desc: 'Type', values: %w[Authors Contributors Ontologies Embargo]
         end
         get do
@@ -167,22 +179,23 @@ module Chemotion
           molecule = Molecule.find_by(inchikey: inchikey)
           return "/home" unless molecule
 
-          type = params[:type]
-          return "/molecules/#{molecule.id.to_s}" if type.empty?
+          # The UI always sends a type, possibly empty; direct API calls may omit it.
+          type = params[:type].to_s
+          return "/molecules/#{molecule.id}" if type.empty?
 
-          version = params[:version] ? params[:version] : ""
-          analyses = Collection.public_collection&.samples
-            .where("samples.molecule_id = ?", molecule.id.to_s)
-            .map(&:analyses).flatten
+          version = params[:version] || ''
+          samples = Collection.public_collection&.samples || Sample.none
+          analyses = samples.where(molecule_id: molecule.id).flat_map(&:analyses)
 
-          analyses_filtered = analyses&.select { |a|
+          analysis = analyses.find do |a|
             em = a.extended_metadata
-            check = em['kind'].to_s.gsub(/\s/, '') == type
-            check = check && (em['analysis_version'] || '1') == version unless version.empty?
-            check
-          }
-          analysis = analyses_filtered.first
-          return "/datasets/#{analysis.id.to_s}"
+            em['kind'].to_s.gsub(/\s/, '') == type &&
+              (version.empty? || (em['analysis_version'] || '1') == version)
+          end
+          # No public analysis of that type: the molecule page rather than a 500.
+          return "/molecules/#{molecule.id}" unless analysis
+
+          "/datasets/#{analysis.id}"
         end
       end
 
@@ -194,7 +207,7 @@ module Chemotion
           optional :per_page, type: Integer, desc: 'per page'
           optional :adv_flag, type: Boolean, desc: 'advanced search?'
           optional :adv_type, type: String, desc: 'advanced search type', values: %w[Authors Contributors Ontologies Embargo Label]
-          optional :adv_val, type: Array[String], desc: 'advanced search value', regexp: /^(\d+|([[:alpha:]]+:\d+))$/
+          optional :adv_val, type: Array[String], desc: 'advanced search value', regexp: /\A(\d+|[[:alpha:]]+:\d+)\z/
           optional :label_val, type: Integer, desc: 'label_val'
           optional :req_xvial, type: Boolean, default: false, desc: 'xvial is required or not'
         end
@@ -202,31 +215,33 @@ module Chemotion
         get '/' do
           public_collection_id = Collection.public_collection_id
           adv_search = ''
+          adv_where = ''
           req_xvial = params[:req_xvial]
           if params[:adv_flag] == true && params[:adv_type].present? && params[:adv_val].present?
             safe_ids = params[:adv_val].map(&:to_i).reject(&:zero?)
             case params[:adv_type]
+            # Authors and Embargo filter with a semi-join: joined, they listed a sample once per
+            # selected author or embargo bundle that matched it.
             when 'Authors'
-              adv_search = ActiveRecord::Base.sanitize_sql_array([
-                'INNER JOIN publication_authors pub_adv ON pub_adv.element_id = samples.id AND pub_adv.element_type = \'Sample\' AND pub_adv.state = \'completed\' AND pub_adv.author_id IN (?)',
-                safe_ids.map(&:to_s)
-              ])
+              adv_where = ActiveRecord::Base.sanitize_sql_array([<<~SQL.squish, safe_ids.map(&:to_s)])
+                WHERE samples.id IN (
+                  SELECT pub_adv.element_id FROM publication_authors pub_adv
+                  WHERE pub_adv.element_type = 'Sample' AND pub_adv.state = 'completed' AND pub_adv.author_id IN (?)
+                )
+              SQL
             when 'Contributors'
               adv_search = ActiveRecord::Base.sanitize_sql_array([
                 'INNER JOIN publications pub_adv_c ON pub_adv_c.element_id = samples.id AND pub_adv_c.element_type = \'Sample\' AND pub_adv_c.deleted_at IS NULL AND pub_adv_c.state LIKE \'completed%\' AND pub_adv_c.published_by IN (?)',
                 safe_ids
               ])
             when 'Ontologies'
-              term_ids = params[:adv_val].select { |v| v.match?(/\A[[:alpha:]]+:\d+\z/) }
-              adv_search = ActiveRecord::Base.sanitize_sql_array([
-                'INNER JOIN publication_ontologies pub_adv ON pub_adv.element_id = samples.id AND pub_adv.element_type = \'Sample\' AND pub_adv.term_id IN (?)',
-                term_ids
-              ]) if term_ids.any?
+              onto_sql = ontology_filter_sql('Sample', 'samples.id', params[:adv_val])
+              adv_where = "WHERE #{onto_sql}" if onto_sql
             when 'Embargo'
-              param_sql = ActiveRecord::Base.sanitize_sql_array([' css.collection_id IN (?)', safe_ids])
-              adv_search = <<~SQL
-                INNER JOIN collections_samples css ON css.sample_id = samples.id AND css.deleted_at IS NULL
-                AND #{param_sql}
+              adv_where = ActiveRecord::Base.sanitize_sql_array([<<~SQL.squish, safe_ids])
+                WHERE samples.id IN (
+                  SELECT css.sample_id FROM collections_samples css WHERE css.deleted_at IS NULL AND css.collection_id IN (?)
+                )
               SQL
             end
           end
@@ -242,9 +257,9 @@ module Chemotion
               FROM (
                 SELECT samples.id, samples.molecule_id, samples.sample_svg_file,
                        pub.id AS pub_id, pub.published_at,
-                       rank() OVER (
+                       row_number() OVER (
                          PARTITION BY CASE WHEN m.inchikey IN ('DECOUPLED', 'DUMMY') THEN samples.id ELSE samples.molecule_id END
-                         ORDER BY pub.published_at DESC
+                         ORDER BY pub.published_at DESC, samples.id DESC
                        ) AS rownum
                 FROM samples
                 INNER JOIN molecules m ON m.id = samples.molecule_id
@@ -252,6 +267,7 @@ module Chemotion
                 INNER JOIN collections_samples cs ON cs.collection_id = #{public_collection_id} AND cs.sample_id = samples.id AND cs.deleted_at IS NULL
                 #{adv_search}
                 #{join_xvial_sql(req_xvial)}
+                #{adv_where}
               ) ranked
               WHERE rownum = 1
             ) s ON s.molecule_id = molecules.id
@@ -264,15 +280,19 @@ module Chemotion
             s.max_published_at
           SQL
 
-          # Paginate on a simple scope (no lateral joins) so Kaminari's COUNT works cleanly
-          mol_scope = Molecule.joins(sample_join).order('s.max_published_at DESC').select(embargo_sql)
+          # Paginate on a simple scope (no lateral joins) so Kaminari's COUNT works cleanly. The id
+          # breaks ties, here and in the ranking above (row_number, not rank, which gave tied samples
+          # of one molecule both rank 1): without it, rows with an equal published_at could swap
+          # between the queries of two pages, so one repeated and another went missing.
+          mol_scope = Molecule.joins(sample_join).order('s.max_published_at DESC, s.sid DESC').select(embargo_sql)
+          cap_per_page!
           reset_pagination_page(mol_scope)
           list = paginate(mol_scope)
 
           entities = Entities::MoleculePublicationListEntity.represent(list, serializable: true)
           sids = entities.map { |e| e[:sid] }.compact.map(&:to_i)
 
-          # Fetch embargo metadata for only this page's ~10 rows using lateral joins
+          # Fetch embargo metadata for only this page's rows; ana_cnt_sql says where ana_cnt comes from.
           embargo_by_sid = {}
           if sids.any?
             embargo_rows = ActiveRecord::Base.connection.exec_query(<<~SQL)
@@ -281,11 +301,7 @@ module Chemotion
                 emb.label AS embargo,
                 pub_meta.publication
               FROM unnest(ARRAY[#{sids.join(',')}]::bigint[]) AS s(sid)
-              LEFT JOIN LATERAL (
-                SELECT COUNT(*) AS ana_cnt
-                FROM publication_ontologies po
-                WHERE po.element_type = 'Sample' AND po.element_id = s.sid
-              ) ana ON true
+              LEFT JOIN (#{ana_cnt_sql('Sample', sids)}) ana ON ana.element_id = s.sid
               LEFT JOIN LATERAL (
                 SELECT c.label
                 FROM collections c
@@ -352,41 +368,44 @@ module Chemotion
           optional :per_page, type: Integer, desc: 'per page'
           optional :adv_flag, type: Boolean, desc: 'is it advanced search?'
           optional :adv_type, type: String, desc: 'advanced search type', values: %w[Authors Contributors Ontologies Embargo Label]
-          optional :adv_val, type: Array[String], desc: 'advanced search value', regexp: /^(\d+|([[:alpha:]]+:\d+))$/
+          optional :adv_val, type: Array[String], desc: 'advanced search value', regexp: /\A(\d+|[[:alpha:]]+:\d+)\z/
           optional :label_val, type: Integer, desc: 'label_val'
           optional :scheme_only, type: Boolean, desc: 'is it a scheme-only reaction?', default: false
         end
         paginate per_page: 10, offset: 0, max_per_page: 100
         get '/' do
           adv_search = ''
+          adv_where = nil
           if params[:adv_flag] == true && params[:adv_type].present? && params[:adv_val].present?
             safe_ids = params[:adv_val].map(&:to_i).reject(&:zero?)
             case params[:adv_type]
+            # Authors and Embargo filter with a semi-join: joined, they listed a reaction once per
+            # selected author or embargo bundle that matched it.
             when 'Authors'
-              adv_search = ActiveRecord::Base.sanitize_sql_array([
-                'INNER JOIN publication_authors pub_adv ON pub_adv.element_id = reactions.id AND pub_adv.element_type = \'Reaction\' AND pub_adv.state = \'completed\' AND pub_adv.author_id IN (?)',
-                safe_ids.map(&:to_s)
-              ])
+              adv_where = ActiveRecord::Base.sanitize_sql_array([<<~SQL.squish, safe_ids.map(&:to_s)])
+                reactions.id IN (
+                  SELECT pub_adv.element_id FROM publication_authors pub_adv
+                  WHERE pub_adv.element_type = 'Reaction' AND pub_adv.state = 'completed' AND pub_adv.author_id IN (?)
+                )
+              SQL
             when 'Contributors'
               adv_search = ActiveRecord::Base.sanitize_sql_array([
                 'INNER JOIN publications pub_adv_c ON pub_adv_c.element_id = reactions.id AND pub_adv_c.element_type = \'Reaction\' AND pub_adv_c.deleted_at IS NULL AND pub_adv_c.state LIKE \'completed%\' AND pub_adv_c.published_by IN (?)',
                 safe_ids
               ])
             when 'Ontologies'
-              term_ids = params[:adv_val].select { |v| v.match?(/\A[[:alpha:]]+:\d+\z/) }
-              adv_search = ActiveRecord::Base.sanitize_sql_array([
-                'INNER JOIN publication_ontologies pub_adv ON pub_adv.element_id = reactions.id AND pub_adv.element_type = \'Reaction\' AND pub_adv.term_id IN (?)',
-                term_ids
-              ]) if term_ids.any?
+              adv_where = ontology_filter_sql('Reaction', 'reactions.id', params[:adv_val])
             when 'Embargo'
-              param_sql = ActiveRecord::Base.sanitize_sql_array([' cr.collection_id IN (?)', safe_ids])
-              adv_search = <<~SQL
-                INNER JOIN collections_reactions cr ON cr.reaction_id = reactions.id AND cr.deleted_at IS NULL
-                AND #{param_sql}
+              adv_where = ActiveRecord::Base.sanitize_sql_array([<<~SQL.squish, safe_ids])
+                reactions.id IN (
+                  SELECT cr.reaction_id FROM collections_reactions cr WHERE cr.deleted_at IS NULL AND cr.collection_id IN (?)
+                )
               SQL
             end
           end
           com_config = Rails.configuration.compound_opendata
+          # `new_version` is only a placeholder for the entity's REPO_VERSIONING exposure, which
+          # reads it off the row; its value comes from embargo_by_id below, as ana_cnt and embargo do.
           embargo_sql = <<~SQL
             reactions.id,
             reactions.name,
@@ -394,50 +413,30 @@ module Chemotion
             publications.id AS pub_id,
             to_char(publications.published_at, 'YYYY-MM-DD') AS published_at,
             publications.taggable_data,
-            COALESCE(ana.ana_cnt, 0) AS ana_cnt,
-            emb.label AS embargo,
-            etag.new_version
+            NULL AS new_version
           SQL
 
-          embargo_joins = <<~SQL
-            LEFT JOIN LATERAL (
-              SELECT COUNT(*) AS ana_cnt
-              FROM publication_ontologies po
-              WHERE po.element_type = 'Reaction' AND po.element_id = reactions.id
-            ) ana ON true
-            LEFT JOIN LATERAL (
-              SELECT c.label
-              FROM collections c
-              INNER JOIN collections_reactions cr2 ON cr2.collection_id = c.id AND cr2.reaction_id = reactions.id AND cr2.deleted_at IS NULL
-              WHERE c.deleted_at IS NULL
-                AND EXISTS (
-                  SELECT 1 FROM collections pe
-                  WHERE pe.label = 'Published Elements' AND c.ancestry LIKE '%/' || pe.id::text || '/%'
-                )
-              ORDER BY c.position ASC
-              LIMIT 1
-            ) emb ON true
-            LEFT JOIN LATERAL (
-              SELECT taggable_data -> 'new_version' -> 'id' AS new_version
-              FROM element_tags
-              WHERE taggable_type = 'Reaction' AND taggable_id = reactions.id
-              LIMIT 1
-            ) etag ON true
-          SQL
-
-          if params[:scheme_only]
-            col_scope = Collection.scheme_only_reactions_collection.reactions
-                          .joins(adv_search).joins(:publication).joins(embargo_joins)
-                          .select(embargo_sql).order('publications.published_at DESC')
-          else
-            col_scope = Collection.public_collection.reactions
-                          .joins(adv_search).joins(:publication).joins(embargo_joins)
-                          .select(embargo_sql).order('publications.published_at DESC')
-          end
+          # `count_scope` carries only the row-filtering joins/wheres (the adv_search INNER JOINs,
+          # the Ontologies id filter, the publication INNER JOIN and the user_labels filter);
+          # `col_scope`, which is paginated, adds just the select list and the order.
+          # ana_cnt, embargo and new_version are looked up for the page's ids only (embargo_by_id
+          # below). As LEFT JOIN LATERALs on the paginated scope, Postgres ran them (unindexed
+          # `ancestry LIKE '%/id/%'` included) for every row up to OFFSET + LIMIT, so crawlers
+          # paging with per_page=100 pinned Puma threads for minutes.
+          base_collection = if params[:scheme_only]
+                              Collection.scheme_only_reactions_collection
+                            else
+                              Collection.public_collection
+                            end
+          count_scope = base_collection.reactions.joins(adv_search).joins(:publication)
+          count_scope = count_scope.where(adv_where) if adv_where
           if params[:adv_type] == 'Label' && params[:label_val].present?
-            col_scope = col_scope.where("publications.taggable_data->'user_labels' @> ?", params[:label_val].to_s)
+            count_scope = count_scope.where("publications.taggable_data->'user_labels' @> ?", params[:label_val].to_s)
           end
-          reset_pagination_page(col_scope)
+          # reactions.id breaks ties between equal published_at, as in the molecules listing.
+          col_scope = count_scope.select(embargo_sql).order('publications.published_at DESC, reactions.id DESC')
+          cap_per_page!
+          reset_pagination_page(col_scope, count_scope)
           list = paginate(col_scope)
           entities = Entities::ReactionPublicationListEntity.represent(list, serializable: true)
 
@@ -445,17 +444,14 @@ module Chemotion
 
           embargo_by_id = {}
           if ids.any?
+            # ana_cnt_sql says where ana_cnt comes from.
             embargo_rows = ActiveRecord::Base.connection.exec_query(<<~SQL)
               SELECT r.id,
                 COALESCE(ana.ana_cnt, 0) AS ana_cnt,
                 emb.label AS embargo,
                 etag.new_version
               FROM unnest(ARRAY[#{ids.join(',')}]::bigint[]) AS r(id)
-              LEFT JOIN LATERAL (
-                SELECT COUNT(*) AS ana_cnt
-                FROM publication_ontologies po
-                WHERE po.element_type = 'Reaction' AND po.element_id = r.id
-              ) ana ON true
+              LEFT JOIN (#{ana_cnt_sql('Reaction', ids)}) ana ON ana.element_id = r.id
               LEFT JOIN LATERAL (
                 SELECT c.label
                 FROM collections c
@@ -525,7 +521,9 @@ module Chemotion
               GROUP BY samples.molecule_id
             ) s on s.molecule_id = molecules.id
           SQL
-          mol_scope = Molecule.joins(sample_join).order("s.max_updated_at desc")
+          # molecules.id breaks ties between equal max_updated_at, as in the molecules listing.
+          mol_scope = Molecule.joins(sample_join).order('s.max_updated_at DESC, molecules.id DESC')
+          cap_per_page!
           reset_pagination_page(mol_scope)
           paginate(mol_scope)
         end
@@ -537,7 +535,10 @@ module Chemotion
           res = {
             last_published: {}
           }
-          s_pub = Publication.where(element_type: 'Sample', state: 'completed').order(:published_at).last
+          # not a product of a scheme-only reaction, which has no sample page
+          s_pub = Publication.where(element_type: 'Sample', state: 'completed')
+                             .where("taggable_data->>'scheme_only' IS DISTINCT FROM 'true'")
+                             .order(:published_at).last
           unless s_pub.nil?
             sample = s_pub.element
             res[:last_published][:sample] = {
@@ -555,7 +556,7 @@ module Chemotion
             res[:last_published][:reaction] = {
               id: reaction.id,
               reaction_svg_file: reaction.reaction_svg_file,
-              tag: r_pub.taggable_data,
+              tag: r_pub.public_taggable_data,
               contributor: User.find(r_pub.published_by).name
             }
           end
@@ -583,6 +584,10 @@ module Chemotion
         get do
           dataset = Container.find(params[:id])
           sample = dataset.root.containable
+          # The element is gone (soft-deleted) or the tree was never attached to
+          # one: answer as for any dataset that is not published.
+          return nil unless sample
+
           cids = sample.collections.pluck :id
           if cids.include?(Collection.public_collection_id)
             molecule = sample.molecule if sample.class.name == 'Sample'
@@ -605,21 +610,29 @@ module Chemotion
               element: sample.is_a?(Sample) ? Entities::SampleEntity.represent(sample) : Entities::ReactionEntity.represent(sample),
               sample_svg_file: sample.is_a?(Sample) ? sample.sample_svg_file : sample.reaction_svg_file,
               molecule: {
+                id: molecule&.id,
                 sum_formular: molecule&.sum_formular,
                 molecular_weight: molecule&.molecular_weight,
+                exact_molecular_weight: molecule&.exact_molecular_weight,
+                iupac_name: molecule&.iupac_name,
                 cano_smiles: molecule&.cano_smiles,
                 inchistring: molecule&.inchistring,
                 inchikey: molecule&.inchikey,
                 molecule_svg_file: molecule&.molecule_svg_file,
+                # the 3D viewer needs the structure itself; without it the
+                # "View in 3D" button has nothing to render
+                molfile: molecule&.molfile&.encode(
+                  'utf-8', universal_newline: true, invalid: :replace, undef: :replace
+                ),
                 pubchem_cid: molecule&.tag&.taggable_data && molecule&.tag&.taggable_data["pubchem_cid"]
               },
               license: dataset.tag&.taggable_data&.dig("publication", "license") || 'CC BY-SA',
               publication: {
-                author_ids: sample&.publication&.taggable_data['author_ids'] || [],
-                creators: sample&.publication&.taggable_data['creators'] || [],
-                affiliation_ids: sample&.publication&.taggable_data['affiliation_ids'] || [],
-                affiliations: sample&.publication&.taggable_data['affiliations'] || {},
-                published_at: sample&.publication&.taggable_data['published_at'],
+                author_ids: sample&.publication&.taggable_data&.dig('author_ids') || [],
+                creators: sample&.publication&.taggable_data&.dig('creators') || [],
+                affiliation_ids: sample&.publication&.taggable_data&.dig('affiliation_ids') || [],
+                affiliations: sample&.publication&.taggable_data&.dig('affiliations') || {},
+                published_at: sample&.publication&.taggable_data&.dig('published_at'),
               }
             }
           else
@@ -643,6 +656,12 @@ module Chemotion
       end
 
       resource :col_list do
+        params do
+          requires :collection_id, type: Integer, desc: 'Collection id'
+          optional :page, type: Integer, default: 1, desc: 'page'
+          optional :per_page, type: Integer, default: 10, desc: 'per page'
+          optional :state, type: String, desc: 'filter by publication state'
+        end
         after_validation do
           @embargo_collection = Collection.find(params[:collection_id])
           @pub = @embargo_collection.publication
@@ -657,36 +676,32 @@ module Chemotion
           @is_reviewer = User.reviewer_ids.include?(current_user&.id)
         end
         get do
-          anasql = <<~SQL
-            publications.*, (select count(*) from publication_ontologies po where po.element_type = publications.element_type and po.element_id = publications.element_id) as ana_cnt
-          SQL
-          sample_list = Publication.where(ancestry: '/', element: @embargo_collection.samples).select(anasql).order(updated_at: :desc)
-          reaction_list = Publication.where(ancestry: '/', element: @embargo_collection.reactions).select(anasql).order(updated_at: :desc)
-          list = sample_list + reaction_list
-          elements = []
-          list.each do |e|
-            element_type = e.element&.class&.name
-            u = User.with_deleted.find(e.published_by) unless e.published_by.nil?
-            svg_file = e.element.sample_svg_file if element_type == 'Sample'
-            title = e.element.short_label if element_type == 'Sample'
+          state = params[:state].presence
+          state = nil if state == 'All'
+          elements = build_embargo_elements(@embargo_collection, state)
+          paginated = Kaminari.paginate_array(elements).page(params[:page]).per(params[:per_page])
 
-            svg_file = e.element.reaction_svg_file if element_type == 'Reaction'
-            title = e.element.short_label if element_type == 'Reaction'
-
-            scheme_only = element_type == 'Reaction' && e.taggable_data && e.taggable_data['scheme_only']
-            elements.push(
-              id: e.element_id, pub_id: e.id, svg: svg_file, type: element_type, title: title, published_at: e.published_at&.strftime('%Y-%m-%d'),
-              published_by: u&.name, submit_at: e.created_at, state: e.state, scheme_only: scheme_only, ana_cnt: e.ana_cnt
-            )
-          end
-
-          { elements: elements, embargo: @pub, embargo_id: params[:collection_id], current_user: { id: current_user&.id, type: current_user&.type, is_reviewer: @is_reviewer } }
+          {
+            elements: paginated.to_a,
+            total_elements: paginated.total_count,
+            total_pages: paginated.total_pages,
+            page: params[:page],
+            per_page: params[:per_page],
+            state: state || 'All',
+            state_counts: embargo_state_counts(@embargo_collection),
+            # The bundle's review is for its reviewers and submitters (Publication#review_visible_to?),
+            # before the release and after it, when the bundle is open to anyone, logged in or not.
+            embargo: @pub.seen_by(current_user),
+            embargo_id: params[:collection_id],
+            current_user: { id: current_user&.id, type: current_user&.type, is_reviewer: @is_reviewer },
+          }
         end
       end
 
       resource :col_element do
         params do
           requires :collection_id, type: Integer, desc: "collection id"
+          requires :el_type, type: String, values: %w[Reaction Sample], desc: 'element type'
           requires :el_id, type: Integer, desc: "element id"
         end
         after_validation do
@@ -694,10 +709,14 @@ module Chemotion
           pub = @embargo_collection.publication
           error!('401 Unauthorized', 401) if pub.nil?
 
-          if pub.state != Publication::STATE_COMPLETED
-            error!('401 Unauthorized', 401) unless current_user.present? && (User.reviewer_ids.include?(current_user.id) || pub.published_by == current_user.id)
-          end
+          # Released, the bundle is open to anyone; under review, to its reviewers and its submitters.
+          readable = pub.state == Publication::STATE_COMPLETED || User.reviewer_ids.include?(current_user&.id) ||
+                     pub.submitted_by?(current_user)
+          error!('401 Unauthorized', 401) unless readable
 
+          # What the bundle grants is access to its own elements, not to any element named by id.
+          elements = params[:el_type] == 'Reaction' ? @embargo_collection.reactions : @embargo_collection.samples
+          error!('404 Not found', 404) unless elements.exists?(params[:el_id])
         end
         get do
           if params[:el_type] == 'Reaction'
@@ -738,7 +757,7 @@ module Chemotion
           optional :suffix, type: String, desc: 'Suffix'
           optional :adv_flag, type: Boolean, desc: 'advanced search flag'
           optional :adv_type, type: String, desc: 'advanced search type', allow_blank: true, values: %w[Authors Contributors Ontologies Embargo Label]
-          optional :adv_val, type: Array[String], desc: 'advanced search value', regexp: /^(\d+|([[:alpha:]]+:\d+))$/
+          optional :adv_val, type: Array[String], desc: 'advanced search value', regexp: /\A(\d+|[[:alpha:]]+:\d+)\z/
           optional :label_val, type: Integer, desc: 'label_val'
         end
         get do
@@ -805,7 +824,11 @@ module Chemotion
             error!('404 Is not published yet', 404) unless @publication&.state&.include?('completed')
           end
           get do
-            content_type 'application/octet-stream'
+            # The preview modal reads the blob's type to decide between an
+            # iframe and an <img>, so a blanket octet-stream leaves every PDF
+            # rendered as a broken image. The disposition still forces a
+            # download for the download buttons that share this endpoint.
+            content_type @attachment.content_type.presence || 'application/octet-stream'
             header['Content-Disposition'] = "attachment; filename=#{@attachment.filename}"
             env['api.format'] = :binary
             @attachment.read_file
@@ -942,6 +965,7 @@ module Chemotion
         before do
           @dataset_id = params[:id]
           @container = Container.find_by(id: @dataset_id)
+          error!('404 Dataset not found', 404) unless @container
           element = @container.root.containable
           @publication = Publication.find_by(element: element, state: 'completed') if element.present?
           error!('404 Publication not found', 404) unless @publication.present?
@@ -968,7 +992,7 @@ module Chemotion
           result = declared(params, include_missing: false)
           list = []
           limit = params[:limit] - params[:offset] > 1000 ? params[:offset] + 1000 : params[:limit]
-          scope = Publication.includes(:doi).where(element_type: params[:type], state: 'completed')
+          scope = Publication.includes(:doi).not_scheme_only.where(element_type: params[:type], state: 'completed')
 
           # Handle date_from parameter safely
           if params[:date_from].present? && params[:date_from] != '{date_from}'
@@ -1019,6 +1043,8 @@ module Chemotion
           end
           @type = @type == "Container" ? "Analysis" : @type
           error!('404 Publication not found', 404) unless @publication.present?
+          # Its metadata describes a DOI that is never registered.
+          error!('404 A scheme-only publication has no DOI metadata', 404) if @publication.scheme_only
         end
         desc "Download metadata_xml"
         get :download do
@@ -1029,7 +1055,7 @@ module Chemotion
             filename = URI.encode_www_form_component("metadata_#{@type}_#{@publication.element_id}-#{Time.new.strftime("%Y%m%d%H%M%S")}.xml")
             metadata_xml = @publication.metadata_xml
           end
-          content_type('application/octet-stream')
+          content_type('application/vnd.datacite.datacite+xml')
           header['Content-Disposition'] = "attachment; filename=" + filename
           env['api.format'] = :binary
           metadata_xml
@@ -1046,7 +1072,10 @@ module Chemotion
 
         desc "Get JSON-Link Data"
         get :jsonld do
-          @publication.json_ld
+          content_type('application/ld+json')
+          env['api.format'] = :json
+          # The record the landing page embeds; built only when none is stored.
+          @publication.json_ld_record.presence || @publication.json_ld
         end
 
         desc "Download RDF Turtle Data"
@@ -1115,6 +1144,69 @@ module Chemotion
             env['api.format'] = :binary
             JsonldConverterService.convert_publication(@publication, format: :nquads)
           end
+        end
+      end
+
+      # ChemDCAT-AP endpoints share the /public/metadata path but identify the
+      # publication by its own id (the CRD-/CRR- number), not by element id +
+      # type like the endpoints above.
+      resource :metadata do
+        helpers do
+          params :chemdcat_publication do
+            optional :publication_id, type: Integer, desc: 'Publication id (the number in CRD-/CRR-)'
+            optional :inchikey, type: String, desc: 'DOI suffix of the publication'
+            exactly_one_of :publication_id, :inchikey
+          end
+
+          def chemdcat_filename(ext)
+            URI.encode_www_form_component(
+              "ChemDCAT-AP_#{@type}_#{@publication.id}-#{Time.new.strftime('%Y%m%d%H%M%S')}.#{ext}",
+            )
+          end
+        end
+
+        after_validation do
+          @publication = if params[:publication_id]
+                           Publication.find_by(id: params[:publication_id], state: 'completed')
+                         else
+                           Doi.find_by(suffix: params[:inchikey])&.then do |doi|
+                             Publication.find_by(doi_id: doi.id, state: 'completed')
+                           end
+                         end
+          error!('404 Publication not found', 404) if @publication.blank?
+          error!('404 A scheme-only publication has no DOI metadata', 404) if @publication.scheme_only
+
+          @type = @publication.element_type == 'Container' ? 'Analysis' : @publication.element_type
+        end
+
+        rescue_from JsonLd::ChemDcatApService::Error do |e|
+          error!({ error: e.message }, 422)
+        end
+
+        desc 'Download ChemDCAT-AP JSON-LD'
+        params { use :chemdcat_publication }
+        get :download_chemdcat do
+          content_type 'application/ld+json'
+          header['Content-Disposition'] = "attachment; filename=#{chemdcat_filename('jsonld')}"
+          env['api.format'] = :json
+          JsonLd::ChemDcatApService.render(@publication)
+        end
+
+        desc 'Get ChemDCAT-AP JSON-LD'
+        params { use :chemdcat_publication }
+        get :chemdcat do
+          content_type 'application/ld+json'
+          env['api.format'] = :json
+          JsonLd::ChemDcatApService.render(@publication)
+        end
+
+        desc 'Download ChemDCAT-AP RDF Turtle'
+        params { use :chemdcat_publication }
+        get :download_chemdcat_turtle do
+          content_type 'text/turtle'
+          header['Content-Disposition'] = "attachment; filename=#{chemdcat_filename('ttl')}"
+          env['api.format'] = :binary
+          JsonldToTurtle::Converter.convert(JsonLd::ChemDcatApService.render(@publication), format: :turtle)
         end
       end
 

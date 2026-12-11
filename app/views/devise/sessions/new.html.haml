@@ -1,5 +1,7 @@
 .container.my-5
+  -# Devise's timeoutable adds flash[:timedout] = true next to the real message
   - flash.each do |key, value|
+    - next if key == 'timedout'
     %div{class: "alert alert-warning"}= value
 
   = render "devise/shared/omniauth"

@@ -28,6 +28,7 @@ import VesselTemplateCreate from 'src/apps/mydb/elements/details/vessels/VesselT
 import SequenceBasedMacromoleculeSampleDetails from 'src/apps/mydb/elements/details/sequenceBasedMacromoleculeSamples/SequenceBasedMacromoleculeSampleDetails';
 import LiteratureDetails from 'src/apps/mydb/elements/details/literature/LiteratureDetails';
 import ElementIcon from 'src/components/common/ElementIcon';
+import { getPublicationId } from 'src/repo/chemrepo/publication-utils';
 import CreateElementButton from '../../../../components/navigation/CreateElementButton';
 
 const tabInfoHash = {
@@ -149,6 +150,11 @@ export default class ElementDetails extends Component {
   }
 
   content(el) {
+    // Lock the element for editing once it has been submitted/published to the
+    // repository. `permitOn` (src/components/common/uis) treats a sealed element
+    // as read-only; the user can unseal it manually via the lock button.
+    if (el) el.sealed = !!getPublicationId(el);
+
     if (el && el.klassType === 'GenericEl' && el.type != null) {
       return <GenericElDetails genericEl={el} openedFromCollectionId={el.openedFromCollectionId} />;
     }

@@ -9,7 +9,7 @@ import CreatableSelect from 'react-select/creatable';
 
 function SelectionField(props) {
   const {
-    label, isCreatable, options, placeholder, value, field, onChange
+    label, isCreatable, options, placeholder, value, field, onChange, inputId,
   } = props;
 
   // Ensure value is correctly formatted for react-select (requires an object, not just a string value)
@@ -34,6 +34,7 @@ function SelectionField(props) {
         {labelElement}
         <CreatableSelect
           name={`select-${uuid.v4()}`}
+          inputId={inputId}
           options={options}
           placeholder={placeholder}
           isMulti={false}
@@ -53,6 +54,7 @@ function SelectionField(props) {
       {labelElement}
       <Select
         name={`select-${uuid.v4()}`}
+        inputId={inputId}
         options={options}
         placeholder={placeholder}
         isMulti={false}
@@ -75,12 +77,14 @@ SelectionField.propTypes = {
   label: PropTypes.string,
   placeholder: PropTypes.string,
   isCreatable: PropTypes.bool,
+  inputId: PropTypes.string,
 };
 
 SelectionField.defaultProps = {
   label: '',
   placeholder: 'Please select...',
   isCreatable: false,
+  inputId: undefined,
 };
 
 export default SelectionField;

@@ -139,7 +139,44 @@ describe Chemotion::CollectionAPI do
       it 'returns serialized locked unshared collection roots of logged in user' do
         get '/api/v1/collections/locked'
         expect(JSON.parse(response.body)['collections'].pluck('label'))
-          .to eq ['All', 'chemotion-repository.net']
+          .to eq ['All', 'ELN Gate', 'My Data']
+      end
+
+      it 'reports the child count in place of the subtree' do
+        get '/api/v1/collections/locked'
+        collection = JSON.parse(response.body)['collections'].first
+        expect(collection).to include('children_count')
+        expect(collection).not_to include('children')
+      end
+    end
+
+    describe 'GET /api/v1/collections/<id>/children' do
+      let!(:locked_root) { create(:collection, user: user, is_locked: true, is_shared: false) }
+      let!(:child) { create(:collection, user: user, label: 'A child', parent: locked_root) }
+      let!(:departed) { create(:person) }
+      let!(:live_share) { create(:sync_collections_user, collection: child, user: u2, shared_by_id: user.id) }
+
+      before do
+        create(:collection, user: user, label: 'A grandchild', parent: child)
+        create(:sync_collections_user, collection: child, user: departed, shared_by_id: user.id)
+        departed.destroy
+      end
+
+      it 'returns the direct children only, with their own child count' do
+        get "/api/v1/collections/#{locked_root.id}/children"
+        expect(JSON.parse(response.body)['collections'])
+          .to contain_exactly(include('label' => 'A child', 'children_count' => 1))
+      end
+
+      it 'leaves out shares whose user has been deleted' do
+        get "/api/v1/collections/#{locked_root.id}/children"
+        shares = JSON.parse(response.body)['collections'].first['sync_collections_users']
+        expect(shares.pluck('id')).to eq [live_share.id]
+      end
+
+      it 'refuses a collection belonging to somebody else' do
+        get "/api/v1/collections/#{create(:collection, user: u2, is_shared: false).id}/children"
+        expect(response).to have_http_status(:unauthorized)
       end
     end
 
@@ -454,7 +491,8 @@ describe Chemotion::CollectionAPI do
             end
           end
 
-          xit 'assigns elements to collection and returns 204' do
+          it 'assigns elements to collection and returns 204' do
+            post '/api/v1/collections/elements', params: { ui_state: ui_state, collection_id: c_target.id }
             expect(response).to have_http_status :no_content
           end
         end

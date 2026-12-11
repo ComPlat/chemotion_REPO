@@ -1,36 +1,97 @@
 module Repo
   class EmbargoHandler
+    # How often to walk to the next free label before giving up. Only concurrent
+    # submissions consume attempts, so this is far above what is ever needed.
+    MAX_LABEL_ATTEMPTS = 10
+
     def self.find_or_create_embargo(cid, current_user)
-      if (cid == 0)
-        chemotion_user = User.chemotion_user
-        new_col_label = current_user.initials + '_' + Time.now.strftime('%Y-%m-%d')
-        col_check = Collection.where([' label like ? ', new_col_label + '%'])
-        new_col_label = new_col_label << '_' << (col_check&.length + 1)&.to_s if col_check&.length.positive?
-        parent_col = current_user.publication_embargo_collection
-        # Compose full ancestry path: parent's ancestry + parent id + '/'
-        full_ancestry = (parent_col.ancestry || '/') + parent_col.id.to_s + '/'
-        new_embargo_col = Collection.create!(user: chemotion_user, label: new_col_label, ancestry: full_ancestry)
-        SyncCollectionsUser.find_or_create_by(user: current_user, shared_by_id: chemotion_user.id, collection_id: new_embargo_col.id,
-        permission_level: 0, sample_detail_level: 10, reaction_detail_level: 10,
-        fake_ancestry: current_user.publication_embargo_collection.sync_collections_users.first.id.to_s)
-        #embargo = Embargo.create!(name: new_embargo_col.label, collection_id: new_embargo_col.id, created_by: current_user.id)
-        d = Doi.create_for_element!(new_embargo_col)
-        Publication.create!(
-          state: Publication::STATE_PENDING,
-          element: new_embargo_col,
-          published_by: current_user.id,
-          doi: d,
-          concept: c,
-          taggable_data: { label: new_embargo_col.label, col_doi: d.full_doi }
-        )
-        new_embargo_col
-      else
-        Collection.find(cid)
+      return Collection.find(cid) unless cid == 0
+
+      # Two submissions of the same user on the same day derive their label from
+      # the same query. The first one holds its collection uncommitted for as
+      # long as its submission runs, so the second cannot see it, picks the same
+      # label, and dies on the dois.suffix unique index — the collection DOI is
+      # built from the label. Retrying with the next index resolves that without
+      # waiting for the other transaction to commit. Each attempt gets its own
+      # savepoint so a losing INSERT takes the half-built bundle with it and
+      # leaves the surrounding submission transaction usable.
+      attempt = 0
+      begin
+        attempt += 1
+        ActiveRecord::Base.transaction(requires_new: true) do
+          create_embargo_bundle(current_user, embargo_label(current_user, attempt))
+        end
+      rescue ActiveRecord::RecordNotUnique
+        retry if attempt < MAX_LABEL_ATTEMPTS
+        raise
       end
     rescue StandardError => e
       Repo::EmbargoHandler.logger.error ["[find_or_create_embargo] cid: #{cid}, current_user: #{current_user&.id}", e.message, *e.backtrace].join($INPUT_RECORD_SEPARATOR)
+      raise e
     end
 
+    # The first bundle of the day keeps the bare '<initials>_<date>', later ones
+    # are numbered '_2', '_3', ... `attempt` walks past the labels a concurrent
+    # submission has already claimed but not yet committed.
+    def self.embargo_label(current_user, attempt)
+      base = current_user.initials + '_' + Time.now.strftime('%Y-%m-%d')
+      # '_' is a single-character wildcard in LIKE and the label is full of them.
+      taken = Collection.where('label like ?', "#{Collection.sanitize_sql_like(base)}%").count
+      index = taken + attempt
+      index > 1 ? "#{base}_#{index}" : base
+    end
+
+    def self.create_embargo_bundle(current_user, label)
+      chemotion_user = User.chemotion_user
+      parent_col = current_user.publication_embargo_collection
+      # Compose full ancestry path: parent's ancestry + parent id + '/'
+      full_ancestry = (parent_col.ancestry || '/') + parent_col.id.to_s + '/'
+      new_embargo_col = Collection.create!(user: chemotion_user, label: label, ancestry: full_ancestry)
+      SyncCollectionsUser.find_or_create_by(user: current_user, shared_by_id: chemotion_user.id, collection_id: new_embargo_col.id,
+      permission_level: 0, sample_detail_level: 10, reaction_detail_level: 10,
+      fake_ancestry: parent_col.sync_collections_users.first.id.to_s)
+      #embargo = Embargo.create!(name: new_embargo_col.label, collection_id: new_embargo_col.id, created_by: current_user.id)
+      d = Doi.create_for_element!(new_embargo_col)
+      Publication.create!(
+        state: Publication::STATE_PENDING,
+        element: new_embargo_col,
+        published_by: current_user.id,
+        doi: d,
+        taggable_data: { label: new_embargo_col.label, col_doi: d.full_doi },
+      )
+      new_embargo_col
+    end
+
+    # Why the bundle cannot be released, or nil. Checked when the release is requested and again
+    # when it runs: in between the bundle can still change. The release itself does not insist on a
+    # pending bundle: it marks the bundle released before it submits the entries, and a release
+    # that stopped half-way is run again by hand.
+    def self.release_error(embargo_collection, col_pub, current_user, require_pending: true)
+      label = embargo_collection.label
+      return "only the owner of embargo #{label} can perform the release." unless col_pub&.submitted_by?(current_user)
+
+      released = col_pub.state != Publication::STATE_PENDING
+      return "Embargo #{label} has already been released." if require_pending && released
+
+      entries_error(embargo_collection)
+    end
+
+    def self.entries_error(embargo_collection)
+      label = embargo_collection.label
+      pub_list = embargo_publications(embargo_collection)
+      return "Embargo #{label} release failed, because it has no elements." if pub_list.empty?
+      return if pub_list.all? { |pub| pub.state == Publication::STATE_ACCEPTED }
+
+      "Embargo #{label} release failed, because not all elements have been 'accepted'."
+    end
+
+    def self.embargo_publications(embargo_collection)
+      pub_samples = Publication.where(ancestry: '/', element: embargo_collection.samples).order(updated_at: :desc)
+      pub_reactions = Publication.where(ancestry: '/', element: embargo_collection.reactions).order(updated_at: :desc)
+      pub_samples + pub_reactions
+    end
+
+    # Runs from EmbargoReleaseJob at night; see Repo::EmbargoReleaseRequest.
     def self.release_embargo(embargo_collection_id, user_id)
       embargo_collection = Collection.find(embargo_collection_id)
       return { error: 'Embargo collection not found' } if embargo_collection.nil?
@@ -39,17 +100,12 @@ module Repo
       return { error: 'User not found' } if current_user.nil?
 
       col_pub = embargo_collection.publication
-      is_submitter = col_pub&.review&.dig('submitters')&.include?(current_user.id) || col_pub&.published_by == current_user.id
-      return { error: "only the owner of embargo #{embargo_collection.label} can perform the release."} if col_pub.nil? ||  !is_submitter
+      error = release_error(embargo_collection, col_pub, current_user, require_pending: false)
+      return { error: error } if error
 
-      col_pub.update(accepted_at: Time.now.utc)
+      col_pub.reload.update(accepted_at: Time.now.utc)
       col_pub.refresh_embargo_metadata
-      pub_samples = Publication.where(ancestry: '/', element: embargo_collection.samples).order(updated_at: :desc)
-      pub_reactions = Publication.where(ancestry: '/', element: embargo_collection.reactions).order(updated_at: :desc)
-      pub_list = pub_samples + pub_reactions
-
-      check_state = pub_list.select { |pub| pub.state != Publication::STATE_ACCEPTED }
-      return { error: "Embargo #{embargo_collection.label} release failed, because not all elements have been 'accepted'."} if check_state.present?
+      pub_list = embargo_publications(embargo_collection)
 
       scheme_only_list = pub_list.select { |pub| pub.taggable_data['scheme_only']  == true }
       if pub_list.flatten.length == scheme_only_list.flatten.length
@@ -57,6 +113,7 @@ module Repo
       else
         col_pub.update(state: 'accepted')
       end
+      marked_released = true
 
       pub_list.each do |pub|
         params = { id: pub.element_id, type: pub.element_type }
@@ -82,7 +139,9 @@ module Repo
         autoDismiss: 5,
         message_content: { 'data': "release_embargo exception, User: [#{user_id}], embargo_collection_id: [#{embargo_collection_id}], got error, #{e.message}" },
       )
-      { error: e.message }
+      # aborted: the bundle was marked released before the error, so it cannot be requested again;
+      # an administrator completes it. Before that, it is still pending and can be.
+      marked_released ? { error: e.message, aborted: true } : { error: e.message }
     end
 
     def self.delete(embargo_collection_id, user_id)
@@ -121,13 +180,23 @@ module Repo
     end
 
     def self.remove_embargo_collection(col)
-      col&.publication.really_destroy!
-      col.sync_collections_users.destroy_all
-      col.really_destroy!
+      col&.publication&.really_destroy!
+      col&.sync_collections_users&.destroy_all
+      col&.really_destroy!
     end
 
+    # Move the released bundle under the user's 'Published Elements' collection.
+    #
+    # Through `parent:` rather than a hand-written ancestry string: ancestry 4.x
+    # stores materialized_path2 ('/<grandparent>/<parent>/'). The bare '<id>' this
+    # used to write is the pre-4.x shape, and `update_columns` let it past the
+    # format validation. Such a bundle never matches the "ancestry LIKE '%/<id>/%'"
+    # lookups the publication search runs, so it vanishes from the embargo facet.
     def self.handle_embargo_collections(col, current_user)
-      col.update_columns(ancestry: current_user.published_collection.id)
+      published_col = current_user.published_collection
+      raise "no 'Published Elements' collection for user #{current_user.id}" if published_col.nil?
+
+      col.update!(parent: published_col)
       sync_emb_col = col.sync_collections_users.where(user_id: current_user.id)&.first
       sync_published_col = SyncCollectionsUser.joins("INNER JOIN collections ON collections.id = sync_collections_users.collection_id ")
                                               .where("collections.label='Published Elements'")

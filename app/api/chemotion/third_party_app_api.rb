@@ -11,6 +11,26 @@ module Chemotion
     # desc: public endpoint for third party apps to {down,up}load files
     namespace :public do
       resource :third_party_apps, requirements: { token: %r{[^\/]+} } do
+        desc 'get public chemotion handler url (published attachments only)'
+        params do
+          requires :attID, type: Integer, desc: 'Attachment ID'
+          optional :type, type: Integer, default: 3, desc: 'Format of the link'
+        end
+        get 'url' do
+          attachment = Attachment.find_by(id: params[:attID])
+          error!('404 Attachment not found', 404) unless attachment
+
+          publication = attachment.container&.parent&.publication
+          error!('404 Is not published yet', 404) unless publication&.state&.include?('completed')
+
+          @attachment = attachment
+          @user = User.find_by(id: publication.published_by)
+          @app = ThirdPartyApp.new
+          @payload = { 'appID' => 0, 'userID' => @user&.id, 'attID' => params[:attID] }
+          encode_and_cache_token
+          token_uri.to_s
+        end
+
         route_param :token, regexp: /^[\w-]+\.[\w-]+\.[\w-]+$/ do
           after_validation do
             parse_payload(JsonWebToken.decode(params[:token]))

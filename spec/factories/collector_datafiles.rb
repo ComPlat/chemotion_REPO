@@ -16,7 +16,9 @@ FactoryBot.define do
     transient do
       prefix { nil }
       ext { 'chemotion' }
-      name  { File.basename(Faker::File.file_name(ext: ext)) }
+      # Faker's word list is short enough for two names in one folder to collide (~1 in 110),
+      # which leaves the folder a file short; the suffix keeps them apart.
+      name { "#{File.basename(Faker::File.file_name(ext: ext), ".#{ext}")}-#{SecureRandom.hex(4)}.#{ext}" }
       root { nil }
       touch { true } # rubocop:disable Rails/SkipsModelValidations
       copy_from { nil }

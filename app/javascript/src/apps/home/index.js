@@ -49,6 +49,7 @@ document.addEventListener('DOMContentLoaded', () => {
             rememberable={domElementLogin.dataset.rememberable ?? true}
             username={domElementLogin.dataset.username}
             fromInvalid={domElementLogin.dataset.invalid ?? false}
+            fromExpired={domElementLogin.dataset.expired === '1'}
           />
         </RepoStoreContext.Provider>,
         domElementLogin

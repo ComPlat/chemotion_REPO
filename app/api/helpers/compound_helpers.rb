@@ -9,11 +9,14 @@ module CompoundHelpers
     com_config = Rails.configuration.compound_opendata
     return xvial_com unless com_config.present? && inchikey.present? && uid.present?
 
-    xvial_com = CompoundOpenData.where('x_inchikey = ?', inchikey).order(x_created_at: :desc)
+    allowed = com_config.allowed_uids.include?(uid)
+    records = CompoundOpenData.safe_fetch do
+      CompoundOpenData.where('x_inchikey = ?', inchikey).order(x_created_at: :desc).to_a
+    end
     {
-      allowed: com_config.allowed_uids.include?(uid),
-      hasData: xvial_com.length.positive?,
-      data: com_config.allowed_uids.include?(uid) ? xvial_com : [],
+      allowed: allowed,
+      hasData: records.length.positive?,
+      data: allowed ? records : [],
       hasSample: false
     }
   end
@@ -50,7 +53,9 @@ module CompoundHelpers
       inner join element_tags e on e.taggable_type = 'Sample' and e.taggable_id = #{sid}
     SQL
 
-    data = CompoundOpenData.where("x_data ->> 'xid' = e.taggable_data -> 'xvial' ->> 'num'").joins(xvial_com_sql).order(x_created_at: :desc).pluck :x_data
+    data = CompoundOpenData.safe_fetch do
+      CompoundOpenData.where("x_data ->> 'xid' = e.taggable_data -> 'xvial' ->> 'num'").joins(xvial_com_sql).order(x_created_at: :desc).pluck :x_data
+    end
 
     x_data = data.map do |obj|
       { affiliation: obj['affiliation'], provided_by: obj['provided_by'], group: obj['group'] }

@@ -134,6 +134,38 @@ describe Chemotion::SyncCollectionAPI do
       expect(sc[0]).to include sync_collections_user_to_group.as_json(json_options)
     end
 
+    # `fake_ancestry` holds a collection id on a root sync_collections_user but a
+    # sync_collections_user id below it. Once the two sequences overlap a row can name
+    # itself as its own parent, and the tree walk used to recurse until SystemStackError.
+    context 'when a sync_collections_user id collides with its root collection id' do
+      let(:collision_id) { [Collection.maximum(:id).to_i, SyncCollectionsUser.maximum(:id).to_i].max + 1_000 }
+
+      let(:colliding_root) do
+        create(:collection, user_id: user.id, is_shared: true, shared_by_id: other_user.id, is_locked: true,
+                            permission_level: 0, label: 'colliding root')
+          .tap { |col| col.update_columns(id: collision_id) }
+      end
+
+      let(:colliding_sync) do
+        create(:sync_collections_user, collection_id: other_collection.id, user_id: user.id, permission_level: 0,
+                                       shared_by_id: other_user.id, fake_ancestry: collision_id.to_s)
+          .tap { |scu| scu.update_columns(id: collision_id) }
+      end
+
+      before do
+        colliding_root
+        colliding_sync
+        get '/api/v1/syncCollections/sync_remote_roots'
+      end
+
+      it 'nests the sync_collections_user under its root instead of recursing forever' do
+        expect(response.status).to eq(200)
+        root = parsed_json_response['syncCollections'].find { |r| r['id'] == collision_id }
+        expect(root['children'].map { |child| child['id'] }).to eq([collision_id])
+        expect(root['children'][0]['children']).to be_blank
+      end
+    end
+
     context 'when user not logged in' do
       it 'responds with 401 status code' do
         allow_any_instance_of(WardenAuthentication).to receive(:current_user).and_return(nil)

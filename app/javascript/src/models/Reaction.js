@@ -495,7 +495,7 @@ export default class Reaction extends Element {
     const copy = super.buildCopy();
     Object.assign(copy, params);
     copy.short_label = Reaction.buildReactionShortLabel();
-    copy.starting_materials = this.starting_materials.map((sample) => {
+    const copyMaterial = (sample) => {
       const copiedSample = Sample.copyFromSampleAndCollectionId(sample, copy.collection_id);
       if (!keepAmounts) {
         copiedSample._real_amount_value = null;
@@ -504,27 +504,16 @@ export default class Reaction extends Element {
         }
       }
       return copiedSample;
-    });
-    copy.reactants = this.reactants.map((sample) => {
-      const copiedSample = Sample.copyFromSampleAndCollectionId(sample, copy.collection_id);
-      if (!keepAmounts) {
-        copiedSample._real_amount_value = null;
-        if (!copiedSample._target_amount_value && !copiedSample.reference) {
-          copiedSample.equivalent = null;
-        }
-      }
-      return copiedSample;
-    });
-    copy.solvents = this.solvents.map((sample) => {
-      const copiedSample = Sample.copyFromSampleAndCollectionId(sample, copy.collection_id);
-      if (!keepAmounts) {
-        copiedSample._real_amount_value = null;
-        if (!copiedSample._target_amount_value && !copiedSample.reference) {
-          copiedSample.equivalent = null;
-        }
-      }
-      return copiedSample;
-    });
+    };
+    copy.starting_materials = this.starting_materials.map(copyMaterial);
+    copy.reactants = this.reactants.map(copyMaterial);
+    copy.solvents = this.solvents.map(copyMaterial);
+    // Each sample group needs fresh samples: the Element#buildCopy above carries the
+    // original sample objects over, and saving those would move them (and their
+    // reactions_samples rows) from the original reaction to the copy.
+    // Known gap, not yet fixed: reactant_sbmm_samples are still carried over as they are,
+    // so saving the copy shares (and updates) the original's SBMM samples.
+    copy.purification_solvents = (this.purification_solvents || []).map(copyMaterial);
     copy.products = this.products.map((sample) => {
       const copiedSample = Sample.copyFromSampleAndCollectionId(sample, copy.collection_id);
       copiedSample._real_amount_value = null;

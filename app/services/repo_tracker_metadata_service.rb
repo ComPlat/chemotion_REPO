@@ -35,7 +35,7 @@ class RepoTrackerMetadataService
         authors: get_authors_info(new_element),
         analyses: get_analyses_info(new_element),
         submission_id: new_element&.id&.to_s,
-        submission_doi: new_element&.doi&.full_doi,
+        submission_doi: get_submission_doi(new_element),
       }).merge(params)
     when 'published'
       base.merge({
@@ -46,7 +46,7 @@ class RepoTrackerMetadataService
         authors: get_authors_info(new_element),
         analyses: get_analyses_info(new_element),
         submission_id: new_element&.id&.to_s,
-        submission_doi: new_element&.doi&.full_doi,
+        submission_doi: get_submission_doi(new_element),
       }).merge(params)
     else
       title = to_system == 'nmrxiv' ? 'Chemotion Repository to nmrXiv' : 'Chemotion ELN to Repository'
@@ -118,9 +118,15 @@ class RepoTrackerMetadataService
     analysis.extended_metadata&.dig('status')
   end
 
+  # None for a scheme-only reaction, whose reserved DOI is never registered (Publication#public_doi).
+  def self.get_submission_doi(element)
+    element&.doi&.full_doi unless element&.publication&.scheme_only
+  end
+
   def self.get_analysis_instrument(analysis)
     analysis.extended_metadata&.dig('instrument')
   end
 
-  private_class_method :get_authors_info, :get_author_affiliations, :get_analyses_info, :get_analysis_kind, :get_analysis_status, :get_analysis_instrument
+  private_class_method :get_submission_doi, :get_authors_info, :get_author_affiliations, :get_analyses_info,
+                       :get_analysis_kind, :get_analysis_status, :get_analysis_instrument
 end

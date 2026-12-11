@@ -28,10 +28,14 @@ module Repo
 
     def self.create_new_samples_version(sample, reaction, scheme_only, current_user = {})
       new_sample = sample.dup
+      # A new version is submitted as-is (submit_new_sample_version moves this very
+      # record), so the copy has to leave the inventory behind here too.
+      Repo::SubmissionApis.strip_inventory_fields(new_sample)
       new_sample.previous_version = sample
       new_sample.collections << current_user.versions_collection
       new_sample.save!
       new_sample.copy_segments(segments: sample.segments, current_user_id: current_user.id) if sample.segments
+      Repo::SubmissionApis.duplicate_components(new_sample, sample)
 
       Repo::SubmissionApis.duplicate_literals(new_sample, sample.literals)
 
@@ -157,14 +161,16 @@ module Repo
       new_reaction.copy_segments(segments: reaction.segments, current_user_id: current_user.id)
       Repo::SubmissionApis.duplicate_literals(new_reaction, reaction.literals)
 
-      dir = File.join(Rails.root, 'public', 'images', 'reactions')
-      rsf = reaction.reaction_svg_file
-      path = File.join(dir, rsf)
-      new_rsf = "#{Time.now.to_i}-#{rsf}"
-      dest = File.join(dir, new_rsf)
-      if File.exists? path
-        FileUtils.cp(path, dest)
-        new_reaction.update_columns(reaction_svg_file: new_rsf)
+      # a reaction without an SVG gets one from update_svg_file! below
+      if (rsf = reaction.reaction_svg_file).present?
+        dir = Rails.public_path.join('images', 'reactions')
+        path = File.join(dir, rsf)
+        new_rsf = "#{Time.now.to_i}-#{rsf}"
+        dest = File.join(dir, new_rsf)
+        if File.exist? path
+          FileUtils.cp(path, dest)
+          new_reaction.update_columns(reaction_svg_file: new_rsf)
+        end
       end
 
       Repo::VersionHandler.link_analyses(new_reaction, reaction.analyses)
@@ -190,9 +196,10 @@ module Repo
         # check if new versions of the sample have already been created
         # if yes, use the *last* sample version for the new reaction_sample
         unless sample&.tag&.taggable_data['versions'].nil?
-          last_sample_version_id = sample&.tag&.taggable_data['versions'].max()
+          # a declined version is soft-deleted but may still be listed
+          last_sample_version_id = Sample.where(id: sample.tag.taggable_data['versions']).maximum(:id)
           if last_sample_version_id > sample.id
-            last_sample_version = Sample.find_by(id: last_sample_version_id)
+            last_sample_version = Sample.find(last_sample_version_id)
             last_sample_version.update_tag!(reaction_tag: new_reaction.id)
             last_sample_version.untag_replace_in_publication
 

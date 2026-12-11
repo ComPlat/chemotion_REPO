@@ -140,13 +140,27 @@ export default class AdminFetcher {
       });
   }
 
-  static fetchUsers(id = null) {
-    const url = id ? `/api/v1/admin/users/${id}` : '/api/v1/admin/users';
+  static fetchUsers(id = null, page = 1, perPage = 10, filters = {}) {
+    const query = new URLSearchParams({ page, per_page: perPage });
+    Object.entries(filters).forEach(([key, value]) => {
+      // an empty filter must not be sent, otherwise it narrows the result set to nothing
+      if (value !== null && value !== undefined && value !== '') {
+        query.append(key, value);
+      }
+    });
+    const url = id
+      ? `/api/v1/admin/users/${id}`
+      : `/api/v1/admin/users?${query}`;
     return fetch(url, {
       credentials: 'same-origin',
     })
-      .then((response) => response.json())
-      .then((json) => json)
+      .then((response) => (
+        response.json().then((json) => ({
+          ...json,
+          totalPages: parseInt(response.headers.get('X-Total-Pages'), 10) || 1,
+          totalCount: parseInt(response.headers.get('X-Total'), 10) || 0,
+        }))
+      ))
       .catch((errorMessage) => {
         console.log(errorMessage);
       });

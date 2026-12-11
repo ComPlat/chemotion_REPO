@@ -69,6 +69,10 @@ Rails.application.configure do
     Bullet.console = true
 #    Bullet.rails_logger = true
     Bullet.add_footer = true
+    # Its detection is quadratic in the size of the result set, so endpoints that load
+    # thousands of records at once (eg collections/roots for a repository account) spend
+    # over a minute in it after the endpoint has already returned. N+1 detection is kept.
+    Bullet.unused_eager_loading_enable = false
   end
 
   # Use an evented file watcher to asynchronously detect changes in source code,

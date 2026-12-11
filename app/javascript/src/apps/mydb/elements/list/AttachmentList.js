@@ -43,19 +43,25 @@ export const formatFileSize = (sizeInB) => {
   return `${sizeInB} bytes`;
 };
 
-const handleDownloadAnnotated = (attachment) => {
+const handleDownloadAnnotated = (attachment, isPublic = false) => {
   const isImage = isImageFile(attachment.filename);
   if (isImage && !attachment.isNew) {
+    const contents = isPublic
+      ? `/api/v1/public/download/annotated_image?id=${attachment.id}`
+      : `/api/v1/attachments/${attachment.id}/annotated_image`;
     Utils.downloadFile({
-      contents: `/api/v1/attachments/${attachment.id}?annotated=true`,
+      contents,
       name: attachment.filename
     });
   }
 };
 
-const handleDownloadOriginal = (attachment) => {
+const handleDownloadOriginal = (attachment, isPublic = false) => {
+  const contents = isPublic
+    ? `/api/v1/public/download/attachment?id=${attachment.id}`
+    : `/api/v1/attachments/${attachment.id}`;
   Utils.downloadFile({
-    contents: `/api/v1/attachments/${attachment.id}`,
+    contents,
     name: attachment.filename,
   });
 };
@@ -85,18 +91,18 @@ export const undoButton = (attachment, onUndoDelete) => (
   </Button>
 );
 
-export const downloadButton = (attachment) => (
+export const downloadButton = (attachment, isPublic = false) => (
   <Dropdown id={`dropdown-download-${attachment.id}`}>
     <Dropdown.Toggle size="sm" variant="primary">
       <i className="fa fa-download" aria-hidden="true" />
     </Dropdown.Toggle>
     <Dropdown.Menu>
-      <Dropdown.Item eventKey="1" onClick={() => handleDownloadOriginal(attachment)}>
+      <Dropdown.Item eventKey="1" onClick={() => handleDownloadOriginal(attachment, isPublic)}>
         Download Original
       </Dropdown.Item>
       <Dropdown.Item
         eventKey="2"
-        onClick={() => handleDownloadAnnotated(attachment)}
+        onClick={() => handleDownloadAnnotated(attachment, isPublic)}
         disabled={!isImageFile(attachment.filename) || attachment.isNew}
       >
         Download Annotated

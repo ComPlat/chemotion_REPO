@@ -402,17 +402,6 @@ export default class SampleDetails extends React.Component {
       sample.molecule_id = result.id;
       if (result.inchikey === 'DECOUPLED') { sample.decoupled = true; }
 
-      // Handle temporary SVG file from structure editor
-      if (result.temp_svg) {
-        // For mixture samples, clear any existing sample_svg_file to preserve combined molecule SVG
-        // This ensures the combined molecule SVG is always displayed
-        if (sample.isMixture()) {
-          sample.sample_svg_file = null;
-        } else {
-          sample.sample_svg_file = result.temp_svg;
-        }
-      }
-
       this.setState({
         sample,
         smileReadonly: true,
@@ -967,7 +956,7 @@ export default class SampleDetails extends React.Component {
         </div>
         <EditUserLabels element={sample} fnCb={this.handleSampleChanged} />
         <div className="mt-2">
-          <PrivateNoteElement element={sample} disabled={!sample.can_update} />
+          <PrivateNoteElement element={sample} disabled={!permitOn(sample)} />
         </div>
       </Tab>
     );
@@ -1053,7 +1042,7 @@ export default class SampleDetails extends React.Component {
               isLoading={isCasLoading}
               value={options.find(({ value }) => value === cas) || null}
               onBlur={() => this.isCASNumberValid(cas || '', true)}
-              isDisabled={!sample.can_update}
+              isDisabled={!permitOn(sample)}
               className="flex-grow-1"
               placeholder="Select or enter CAS number"
               allowCreateWhileLoading
@@ -1101,18 +1090,7 @@ export default class SampleDetails extends React.Component {
     // Get validation block for Chemotion Repository Submission Validation
     const validationBlock = this.getValidationBlock(sample);
 
-    const inventorySample = (
-      <Form.Check
-        type="checkbox"
-        id="sample-inventory-header"
-        className="mx-2 sample-inventory-header"
-        checked={sample.inventory_sample}
-        onChange={(e) => this.handleInventorySample(e)}
-        label="Inventory"
-      />
-    );
-
-    const decoupleCb = sample.can_update && this.enableSampleDecoupled ? (
+    const decoupleCb = permitOn(sample) && this.enableSampleDecoupled ? (
       <Form.Check
         type="checkbox"
         id="sample-header-decouple"
@@ -1179,7 +1157,6 @@ export default class SampleDetails extends React.Component {
       <>
         <QuickCreationBadge sample={sample} />
         {decoupleCb}
-        {inventorySample}
         <PublicationActions
           element={sample}
           showModal={this.showPublishSampleModal}
@@ -1361,7 +1338,7 @@ export default class SampleDetails extends React.Component {
 
     const className = `${style} ${svgPath ? 'svg-container' : 'svg-container-empty'}`;
 
-    return sample.can_update ? (
+    return permitOn(sample) ? (
       <>
         <div
           className={className}
@@ -1509,6 +1486,19 @@ export default class SampleDetails extends React.Component {
 
     const mixtureSmiles = sample.molecule_cano_smiles.split('.');
     if (!mixtureSmiles || mixtureSmiles.length === 0) return;
+
+    // Same component set (layout/order edit): sync list order and keep editor molfile/SVG.
+    if (sample.hasComponents()) {
+      const existingSmiles = (sample.components || [])
+        .map((c) => c.molecule_cano_smiles)
+        .filter(Boolean)
+        .join('.');
+      if (Sample.sameSmilesSet(existingSmiles, sample.molecule_cano_smiles)) {
+        sample.syncComponentOrderToSmiles(mixtureSmiles);
+        this.setState({ sample });
+        return;
+      }
+    }
 
     this.setState({ loadingMolecule: true });
 
@@ -1702,8 +1692,8 @@ export default class SampleDetails extends React.Component {
     const pendingToSave = sample.isPendingToSave || isChemicalEdited;
     const hasComponents = !sample.isMixture() || sample.hasComponents();
     // Chemical can be saved independently of sample validity (requires existing sample)
-    const canSaveChemical = isChemicalEdited && !sample.isNew && sample.can_update;
-    const saveDisabled = (!this.sampleIsValid() || !sample.can_update || !hasComponents)
+    const canSaveChemical = isChemicalEdited && !sample.isNew && permitOn(sample);
+    const saveDisabled = (!this.sampleIsValid() || !permitOn(sample) || !hasComponents)
       && !canSaveChemical;
     const isFullScreen = this.props.isListCollapsed;
 
@@ -1733,7 +1723,7 @@ export default class SampleDetails extends React.Component {
             <small className="text-muted">{ketcherSVGError}</small>
           </Alert>
         )}
-<Row>
+<Row className="mx-0">
   <Col md={isFullScreen && this.state.commentScreen ? 6 : 12}>
     <div className={isFullScreen ? 'full' : 'base'}>
         {this.sampleInfo(sample)}
@@ -1763,7 +1753,7 @@ export default class SampleDetails extends React.Component {
           {
             isFullScreen && this.state.commentScreen && (
               <Col md={6}>
-                <div className={isFullScreen ? 'full' : 'base'}>
+                <div className={`${isFullScreen ? 'full' : 'base'} repo-comment-pane`}>
                   <SampleDetailsRepoComment sampleId={sample.id} />
                 </div>
               </Col>

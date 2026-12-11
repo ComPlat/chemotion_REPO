@@ -17,7 +17,7 @@ import MolViewerSet from 'src/components/viewer/MolViewerSet';
 import MatrixCheck from 'src/components/common/MatrixCheck';
 import SpectraEditorButton from 'src/components/common/SpectraEditorButton';
 import ButtonGroupToggleButton from 'src/components/common/ButtonGroupToggleButton';
-import { getAttachmentFromContainer } from 'src/utilities/imageHelper';
+import { containerHasFiles, getAttachmentFromContainer } from 'src/utilities/imageHelper';
 
 // Chemotion Repository
 import { isNmrPass, isDatasetPass } from 'src/repo/repoHome/RepoCommon';
@@ -300,6 +300,7 @@ const AnalysesHeader = ({
           <i className="fa fa-ban text-body-tertiary fs-2 text-center d-block" /> :
           <ImageModal
             attachment={attachment}
+            hasFiles={containerHasFiles(container)}
             popObject={{
               title: container.name,
             }}

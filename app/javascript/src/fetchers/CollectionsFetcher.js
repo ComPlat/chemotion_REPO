@@ -22,6 +22,14 @@ export default class CollectionsFetcher {
     });
   }
 
+  static fetchChildren(id) {
+    return fetch(`/api/v1/collections/${id}/children.json`, {
+      credentials: 'same-origin'
+    })
+      .then((response) => response.json())
+      .then((json) => json.collections || []);
+  }
+
   static fetchUnsharedRoots() {
     let promise = fetch('/api/v1/collections/roots.json', {
       credentials: 'same-origin'

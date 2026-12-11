@@ -26,11 +26,14 @@ import { hNmrCheckMsg, cNmrCheckMsg } from 'src/utilities/ElementUtils';
 import { contentToText } from 'src/utilities/quillFormat';
 import { chmoConversions } from 'src/components/OlsComponent';
 import { isDatasetPass, isNmrPass } from 'src/repo/repoHome/analysis-utils';
-import { getAttachmentFromContainer, previewAttachmentImage } from 'src/utilities/imageHelper';
+import { containerHasFiles, getAttachmentFromContainer, previewAttachmentImage } from 'src/utilities/imageHelper';
+import { noPreviewImageSrc } from 'src/utilities/filePlaceholder';
 import RepoPreviewImage from 'src/repo/chemrepo/common/RepoPreviewImage';
 import { Citation, RefByUserInfo } from 'src/apps/mydb/elements/details/literature/LiteratureCommon';
 import RepoSegment from 'src/repo/repoHome/RepoSegment';
+import MixtureComponents from 'src/repo/chemrepo/MixtureComponents';
 import MolViewerBtn from 'src/components/viewer/MolViewerBtn';
+import molfileHasAtoms from 'src/components/viewer/molfile-utils';
 import LicenseIcon from 'src/repo/chemrepo/LicenseIcon';
 import { getFormattedISODate } from 'src/repo/chemrepo/date-utils';
 import { formatPhysicalProps } from 'src/repo/chemrepo/publication-utils';
@@ -44,6 +47,7 @@ import { AffiliationMap } from 'src/repo/repoHome/RepoReviewCommon';
 import FundingDisplay from 'src/repo/chemrepo/funding/FundingDisplay';
 import RepoXvialButton from 'src/repo/chemrepo/common/RepoXvialButton';
 import RepoPublicComment from 'src/repo/chemrepo/common/RepoPublicComment';
+import RepoRegenerateThumbnailsBtn from 'src/repo/chemrepo/common/RepoRegenerateThumbnailsBtn';
 import RepoUserComment from 'src/repo/chemrepo/common/RepoUserComment';
 import { hideInfo, MoleculeInfo, ElementIcon } from './molecule';
 import { ClipboardCopyLink, ClipboardCopyBtn } from './clipboard';
@@ -72,7 +76,8 @@ const nmrMsg = (sample, container) => {
 
 const RenderAnalysisHeader = (props) => {
   const {
-    element, isPublic, isLogin, isReviewer, updateRepoXvial, xvialCom, userInfo, reactionId, literatures, onVersionChange, zipUrl, chemotionZipUrl
+    element, isPublic, isLogin, isReviewer, updateRepoXvial, xvialCom, userInfo, reactionId, literatures,
+    onVersionChange, zipUrl, chemotionZipUrl, hideDoi = false,
   } = props;
   const svgPath = `/images/samples/${element.sample_svg_file}`;
   let doiLink = '';
@@ -105,7 +110,7 @@ const RenderAnalysisHeader = (props) => {
       <br />
       <Row style={rinchiStyle}>
         <Col sm={6} md={6} lg={6}>
-          {zoomSvg(svgPath, <MolViewerBtn isPublic fileContent={element.molfile || '\n  noname\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n'} disabled={false} viewType={`mol_el_${element.id}`} />)}
+          {zoomSvg(svgPath, molfileHasAtoms(element.molfile) ? <MolViewerBtn isPublic fileContent={element.molfile} disabled={false} viewType={`mol_el_${element.id}`} /> : null)}
         </Col>
         <Col sm={6} md={6} lg={6}>
           <span className="repo-pub-sample-header">
@@ -113,6 +118,13 @@ const RenderAnalysisHeader = (props) => {
             <span className="repo-pub-title"><b>Product</b></span>&nbsp;
             <RepoXvialButton isEditable={isReviewer} isLogin={isLogin} allowRequest elementId={element.id} data={xvial} saveCallback={updateRepoXvial} xvialCom={xvialCom} />
             <RepoPublicComment isReviewer={isReviewer} id={element.id} type="Sample" title={`Product CRS-${crsId}, ${element.showed_name}`} userInfo={userInfo} pageType="reactions" pageId={reactionId} />&nbsp;
+            {isReviewer && (
+              <RepoRegenerateThumbnailsBtn
+                compact
+                elementType="Sample"
+                elementId={element.id}
+              />
+            )}
             <RepoUserComment isLogin={isLogin} id={element.id} type="Sample" title={`Product CRS-${crsId}, ${element.showed_name}`} pageType="reactions" pageId={reactionId} isPublished={isPublic} />
             <br /><br />
           </span>
@@ -136,34 +148,44 @@ const RenderAnalysisHeader = (props) => {
             <div><b>InChIKey: </b> <ClipboardCopyLink text={molecule.inchikey} /></div>
             <div><b>Exact Mass: </b> {ExactMass(element, molecule)}</div>
           </div>
-          <div className="d-flex align-items-center"><span className="fw-bold fs-6">Sample DOI:</span>
-            {
-              isPublic ?
-              (
-                <span className="sub-title" inline="true">
-                  <Button variant="link" onClick={() => { window.location = `https://dx.doi.org/${doiLink}`; }}>
-                    {doiLink}
-                  </Button>
-                  <ClipboardCopyBtn text={`https://dx.doi.org/${doiLink}`} />
-                  <DownloadZipBtn zipUrl={zipUrl} chemotionZipUrl={chemotionZipUrl} publicationId={crsId} />
-                  <DownloadMetadataBtn type="sample" id={element.id} />
+          {/* A product of a scheme-only reaction has no registered DOI and no page of its own:
+              its DOI is left out and its ID is not a link. */}
+          {!hideDoi && (
+            <div className="d-flex align-items-center"><span className="fw-bold fs-6">Sample DOI:</span>
+              {
+                isPublic ?
+                (
+                  <span className="sub-title" inline="true">
+                    <Button variant="link" onClick={() => { window.location = `https://dx.doi.org/${doiLink}`; }}>
+                      {doiLink}
+                    </Button>
+                    <ClipboardCopyBtn text={`https://dx.doi.org/${doiLink}`} />
+                    <DownloadZipBtn zipUrl={zipUrl} chemotionZipUrl={chemotionZipUrl} publicationId={crsId} />
+                    <DownloadMetadataBtn type="sample" id={element.id} />
 
-                  <RdfBtn type="sample" id={element.id} info={{ pid: crsId, doi: doiLink }} />
-                </span>
-              )
-              :
-              (
-                <span className="sub-title" inline="true">
-                  {doiLink}&nbsp;<ClipboardCopyBtn text={`https://dx.doi.org/${doiLink}`} />
-                </span>
-              )
-            }
-          </div>
+                    <RdfBtn type="sample" id={element.id} info={{ pid: crsId, doi: doiLink }} />
+                  </span>
+                )
+                :
+                (
+                  <span className="sub-title" inline="true">
+                    {doiLink}&nbsp;<ClipboardCopyBtn text={`https://dx.doi.org/${doiLink}`} />
+                  </span>
+                )
+              }
+            </div>
+          )}
           <div className="d-flex align-items-center">
             <span className="fw-bold fs-6">Sample ID:</span>
-            <Button key={`reaction-jumbtn-${element.id}`} variant="link" onClick={() => { window.location = `/pid/${crsId}`; }}>
-              CRS-{crsId}
-            </Button><ClipboardCopyBtn text={`https://www.chemotion-repository.net/pid/${crsId}`} />
+            {hideDoi ? (
+              <span className="ms-1">{`CRS-${crsId}`}</span>
+            ) : (
+              <>
+                <Button key={`reaction-jumbtn-${element.id}`} variant="link" onClick={() => { window.location = `/pid/${crsId}`; }}>
+                  CRS-{crsId}
+                </Button><ClipboardCopyBtn text={`https://www.chemotion-repository.net/pid/${crsId}`} />
+              </>
+            )}
           </div>
         </Col>
       </Row>
@@ -193,19 +215,11 @@ const RenderAnalysisHeader = (props) => {
           </Row>
         )
       }
+      <MixtureComponents components={element.components} />
       <br />
-      <NMRiumDisplayer
-        sample={new Sample(element)}
-        handleSampleChanged={() => {}}
-        handleSubmit={() => {}}
-        readOnly
-      />
-      <ViewSpectra
-        sample={new Sample(element)}
-        handleSampleChanged={() => {}}
-        handleSubmit={() => {}}
-        isPublic
-      />
+      {/* No ViewSpectra/NMRiumDisplayer here: they answer a single global open
+          event, so one pair per product opened one editor per product. The
+          reaction detail mounts one pair for all of them (RepoSpectraViewers). */}
     </div>
   );
 };
@@ -354,13 +368,6 @@ RenderPublishAnalyses.propTypes = {
 class PublishAnalysesTag extends Component {
   constructor(props) {
     super(props);
-    const { reaction, analysis, analysesType, product } = props;
-    this.state = {
-      reaction,
-      analysis,
-      analysesType,
-      product
-    };
     this.handleCheck = this.handleCheck.bind(this);
   }
 
@@ -376,12 +383,17 @@ class PublishAnalysesTag extends Component {
   generateTitle() {
     const {
       reaction, analysis, analysesType, product
-    } = this.state;
+    } = this.props;
     const kind = (analysis.extended_metadata.kind || '').split('|').pop().trim();
     const { content } = analysis.extended_metadata;
     const status = analysis.extended_metadata.status || '';
     const attachment = getAttachmentFromContainer(analysis);
-    const previewImg = attachment ? previewAttachmentImage(attachment) : '/images/wild_card/no_attachment.svg';
+    let previewImg = '/images/wild_card/no_attachment.svg';
+    if (attachment) {
+      previewImg = previewAttachmentImage(attachment);
+    } else if (containerHasFiles(analysis)) {
+      previewImg = noPreviewImageSrc();
+    }
     const typeMissing = !analysis.extended_metadata.kind || ((analysis.extended_metadata.kind || '').split('|').length < 2);
 
     let statusMissing = false;
@@ -422,7 +434,7 @@ class PublishAnalysesTag extends Component {
       analysis.extended_metadata.publish = false;
     }
     const isPublish = (analysis.extended_metadata.publish && (analysis.extended_metadata.publish === true || analysis.extended_metadata.publish === 'true')
-      && !statusMissing && !nmrMissing && !datasetMissing) || false;
+      && !typeMissing && !statusMissing && !nmrMissing && !datasetMissing) || false;
     let analysesIcon = '';
     switch (analysesType) {
       case 'Reaction':
@@ -457,7 +469,7 @@ class PublishAnalysesTag extends Component {
                     type="checkbox"
                     onChange={() => { this.handleCheck(analysis, analysesType); }}
                     disabled={typeMissing || statusMissing || nmrMissing || datasetMissing}
-                    defaultChecked={isPublish}
+                    checked={isPublish}
                     label={
                       (typeMissing || statusMissing || nmrMissing || datasetMissing) ?
                         <span style={{ color: 'red' }}>Add to publication</span>

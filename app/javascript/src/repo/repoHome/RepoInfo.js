@@ -19,6 +19,10 @@ const pathMapping = {
     title: 'Privacy',
     path: '/policy/privacy.html',
   },
+  accessibility: {
+    title: 'Accessibility',
+    path: '/accessibility/accessibility.html',
+  },
 };
 
 function HtmlContent({ html }) {
@@ -30,7 +34,7 @@ function HtmlContent({ html }) {
     }
   }, [html]);
 
-  return <div ref={contentRef} />;
+  return <div ref={contentRef} className="repo-info-content" />;
 }
 
 HtmlContent.propTypes = {
