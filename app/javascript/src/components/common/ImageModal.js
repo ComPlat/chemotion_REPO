@@ -8,7 +8,39 @@ import AttachmentFetcher from 'src/fetchers/AttachmentFetcher';
 import PublicFetcher from 'src/repo/fetchers/PublicFetcher';
 import UserStore from 'src/stores/alt/stores/UserStore';
 import { stopEvent } from 'src/utilities/DomHelper';
-import { fetchImageSrcByAttachmentId } from 'src/utilities/imageHelper';
+import {
+  fetchImageSrcByAttachmentId,
+  onThumbnailsRefreshed,
+} from 'src/utilities/imageHelper';
+import createThumbnailLoader from 'src/utilities/thumbnailLoader';
+import filePlaceholderSrc, { noPreviewImageSrc } from 'src/utilities/filePlaceholder';
+
+// Guests hit the public endpoint, which has no bulk counterpart, so this loader
+// only caches and de-duplicates: the same attachment is fetched once per
+// session no matter how often its ImageModal remounts.
+const fetchPublicThumbnailSrc = createThumbnailLoader({
+  fetchOne: id => PublicFetcher.fetchThumbnail(id),
+});
+
+const PDF_TYPE = 'application/pdf';
+
+// A server that cannot name the file's type sends one of these, and a blob
+// typed that way is neither a renderable image nor something an iframe will
+// display - it offers a download instead. The filename is the only hint left.
+const GENERIC_BLOB_TYPES = ['', 'application/octet-stream', 'binary/octet-stream'];
+
+// Re-wraps a generically typed PDF so the iframe branch can render it; anything
+// else is passed through untouched.
+const resolvePreview = (result, filename) => {
+  const type = result.type || '';
+  const looksLikePdf = GENERIC_BLOB_TYPES.includes(type) && /\.pdf$/i.test(filename || '');
+  if (!looksLikePdf || !result.blob) {
+    return { fetchSrc: result.data, isPdf: type === PDF_TYPE };
+  }
+  URL.revokeObjectURL(result.data);
+  const typedBlob = new Blob([result.blob], { type: PDF_TYPE });
+  return { fetchSrc: URL.createObjectURL(typedBlob), isPdf: true };
+};
 
 export default class ImageModal extends Component {
   constructor(props) {
@@ -17,7 +49,9 @@ export default class ImageModal extends Component {
       fetchSrc: '',
       showModal: false,
       isPdf: false,
-      thumbnail: ''
+      thumbnail: '',
+      // A stand-in rather than a picture of the file; not worth enlarging.
+      isPlaceholder: false,
     };
 
     this.fetchImage = this.fetchImage.bind(this);
@@ -29,12 +63,32 @@ export default class ImageModal extends Component {
 
   componentDidMount() {
     this.fetchImageThumbnail();
+    // A thumbnail rebuilt on the server keeps the attachment's id and updated_at,
+    // so componentDidUpdate cannot see it. The id may come as a string or a number.
+    this.stopRefreshListener = onThumbnailsRefreshed((ids) => {
+      const id = this.props.attachment?.id;
+      if (id != null && ids.map(String).includes(String(id))) {
+        this.fetchImageThumbnail();
+      }
+    });
   }
 
   componentDidUpdate(prevProps) {
-    if (this.props.attachment?.id !== prevProps.attachment?.id) {
+    const { attachment, hasFiles } = this.props;
+    // A saved annotation keeps the id but changes updated_at, and the image
+    // endpoint then serves the annotated version.
+    if (attachment?.id !== prevProps.attachment?.id || attachment?.updated_at !== prevProps.attachment?.updated_at) {
+      this.fetchImageThumbnail();
+    } else if (!attachment && hasFiles !== prevProps.hasFiles) {
+      // A first file without thumbnail turns "no attachment" into "no preview image".
       this.fetchImageThumbnail();
     }
+  }
+
+  componentWillUnmount() {
+    if (this.stopRefreshListener) this.stopRefreshListener();
+    const { fetchSrc } = this.state;
+    if (fetchSrc?.startsWith('blob:')) URL.revokeObjectURL(fetchSrc);
   }
 
   handleModalClose(e) {
@@ -49,26 +103,45 @@ export default class ImageModal extends Component {
   }
 
   handleImageError() {
-    this.setState({ fetchSrc: '/images/wild_card/not_available.svg' });
+    this.replaceFetchSrc({ fetchSrc: '/images/wild_card/not_available.svg' });
+  }
+
+  // Each open mints a new URL; the previous one is revoked only once its
+  // replacement is in state. Revoking it first would let a reopened modal
+  // render the dead URL and flash "not available" while the download runs.
+  replaceFetchSrc(next) {
+    const { fetchSrc } = this.state;
+    this.setState(next);
+    if (fetchSrc !== next.fetchSrc && fetchSrc?.startsWith('blob:')) URL.revokeObjectURL(fetchSrc);
   }
 
   fetchImage() {
-    try {
-      const { attachment } = this.props;
-      if (!attachment) throw new Error('Attachment is not provided');
-      const { currentUser } = UserStore.getState();
-      const fetcher = currentUser
-        ? AttachmentFetcher.fetchImageAttachment({ id: attachment.id })
-        : PublicFetcher.fetchImageAttachment(attachment.id);
-      fetcher.then(
-        (result) => {
-          if (!result?.data) throw new Error('Attachment is not provided');
-          this.setState({ fetchSrc: result.data, isPdf: result.type === 'application/pdf' });
-        }
-      );
-    } catch (error) {
+    const { attachment } = this.props;
+    // Both fetchers need an id: AttachmentFetcher throws without one and
+    // PublicFetcher would request "?id=undefined".
+    if (!attachment?.id) {
       this.handleImageError();
+      return;
     }
+    const { currentUser } = UserStore.getState();
+    const fetcher = currentUser
+      ? AttachmentFetcher.fetchImageAttachment({ id: attachment.id })
+      : PublicFetcher.fetchImageAttachment(attachment.id);
+    // A failed request rejects, and a try/catch around the call cannot see that
+    // - the callback runs long after the block has returned. Handling it here
+    // is what puts the placeholder on screen instead of a blank modal.
+    fetcher
+      .then((result) => {
+        if (!result?.data) {
+          this.handleImageError();
+          return;
+        }
+        this.replaceFetchSrc(resolvePreview(result, attachment.filename));
+      })
+      .catch((error) => {
+        console.error(`Failed to load image attachment ${attachment.id}:`, error);
+        this.handleImageError();
+      });
   }
 
   async fetchImageThumbnail() {
@@ -79,23 +152,20 @@ export default class ImageModal extends Component {
     const defaultUnavailable = '/images/wild_card/not_available.svg';
     if (attachment?.thumb) {
       const { currentUser } = UserStore.getState();
-      let src;
-      if (currentUser) {
-        src = await fetchImageSrcByAttachmentId(attachment.id);
-      } else {
-        try {
-          const response = await PublicFetcher.fetchThumbnail(attachment.id);
-          src = response ? `data:image/png;base64,${response}` : defaultUnavailable;
-        } catch {
-          src = defaultUnavailable;
-        }
-      }
-      this.setState({ thumbnail: src });
+      const src = currentUser
+        ? await fetchImageSrcByAttachmentId(attachment.id, attachment.updated_at)
+        : await fetchPublicThumbnailSrc(attachment.id, attachment.updated_at);
+      this.setState({ thumbnail: src, isPlaceholder: false });
     } else if (attachment?.is_new || attachment?.is_pending) {
       const previewSrc = isImage ? attachment?.file?.preview : defaultUnavailable;
-      this.setState({ thumbnail: previewSrc });
+      this.setState({ thumbnail: previewSrc, isPlaceholder: !isImage });
+    } else if (attachment?.id || attachment?.filename) {
+      this.setState({ thumbnail: filePlaceholderSrc(attachment.filename), isPlaceholder: true });
     } else {
-      this.setState({ thumbnail: defaultNoAttachment });
+      // An analysis whose files have no thumbnail passes no attachment but
+      // hasFiles; "no attachment" would read as if its files were missing.
+      const { hasFiles } = this.props;
+      this.setState({ thumbnail: hasFiles ? noPreviewImageSrc() : defaultNoAttachment, isPlaceholder: true });
     }
   }
 
@@ -115,28 +185,37 @@ export default class ImageModal extends Component {
       popObject, attachment, placement = 'right'
     } = this.props;
     const {
-      isPdf, fetchSrc, thumbnail
+      isPdf, fetchSrc, thumbnail, isPlaceholder
     } = this.state;
 
     return (
       <div>
-        <div
-          className="preview-table"
-          onClick={this.handleModalShow}
-          onKeyPress={this.handleModalShow}
-          role="button"
-          tabIndex={0}
-        >
-          <OverlayTrigger
-            placement={placement}
-            overlay={this.showPopObject()}
+        {/* A placeholder stands for a file the image endpoint cannot show, so
+            it neither enlarges on hover nor opens a modal that would only
+            report an error. */}
+        {isPlaceholder ? (
+          <div className="preview-table">
+            <img src={thumbnail} alt={attachment?.filename} />
+          </div>
+        ) : (
+          <div
+            className="preview-table"
+            onClick={this.handleModalShow}
+            onKeyPress={this.handleModalShow}
+            role="button"
+            tabIndex={0}
           >
-            <img
-              src={thumbnail}
-              alt={attachment?.filename}
-            />
-          </OverlayTrigger>
-        </div>
+            <OverlayTrigger
+              placement={placement}
+              overlay={this.showPopObject()}
+            >
+              <img
+                src={thumbnail}
+                alt={attachment?.filename}
+              />
+            </OverlayTrigger>
+          </div>
+        )}
         <Modal
           centered
           show={this.state.showModal}
@@ -193,6 +272,8 @@ ImageModal.propTypes = {
     id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
     filename: PropTypes.string,
     thumb: PropTypes.bool,
+    // AttachmentList stamps a Date while an OnlyOffice edit is in progress.
+    updated_at: PropTypes.oneOfType([PropTypes.string, PropTypes.instanceOf(Date)]),
     identifier: PropTypes.string,
     is_new: PropTypes.bool,
     is_pending: PropTypes.bool,
@@ -205,9 +286,11 @@ ImageModal.propTypes = {
     title: PropTypes.string,
   }).isRequired,
   placement: PropTypes.string,
+  hasFiles: PropTypes.bool,
 };
 
 ImageModal.defaultProps = {
   attachment: undefined,
   placement: 'right',
+  hasFiles: false,
 };

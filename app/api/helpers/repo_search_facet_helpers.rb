@@ -7,16 +7,23 @@ module RepoSearchFacetHelpers
   extend Grape::API::Helpers
 
   SUPPORTED_ELEMENT_TYPES = %w[Sample Reaction].freeze
+  # A "Data type" choice rather than an element_type: Sample publications whose
+  # sample carries an x-vial number, i.e. a physical sample in the Molecule
+  # Archive.
+  MOLECULE_ARCHIVE = 'MoleculeArchive'
   DEFAULT_FACET_VALUE_LIMIT = 10
   MAX_FACET_VALUE_LIMIT = 50
 
   # Build the base scope for completed Sample/Reaction publications. All
   # facet queries and the results query reuse this so visibility rules stay
   # consistent.
+  # A product published with a scheme-only reaction has no DOI of its own and no
+  # sample page, so it is not a search hit; its reaction is.
   def base_publication_scope
     Publication.where(state: Publication::STATE_COMPLETED,
                       element_type: SUPPORTED_ELEMENT_TYPES,
                       deleted_at: nil)
+               .where.not("publications.element_type = 'Sample' AND #{scheme_only_clause}")
   end
 
   # Apply selected filters to the base scope. Each filter is independent
@@ -30,9 +37,16 @@ module RepoSearchFacetHelpers
     scope = filter_by_ontologies(scope, filters[:ontologies])
     scope = filter_by_reaction_types(scope, filters[:reaction_types])
     scope = filter_by_embargoes(scope, filters[:embargoes])
+    scope = filter_by_user_labels(scope, filters[:user_labels])
     scope = filter_by_element_group(scope, filters[:element_types], filters[:scheme_only])
     scope = filter_by_text(scope, filters[:q])
     filter_by_structure(scope, structure_sample_ids)
+  end
+
+  # Qualifies a column of the scope being filtered. The MV helper overrides it,
+  # so clauses built from it work on both publications and v_publication_search.
+  def search_column(name)
+    "publications.#{name}"
   end
 
   # Embargo bundles are collections nested under a "Published Elements"
@@ -48,10 +62,18 @@ module RepoSearchFacetHelpers
     )
   SQL
 
-  # Element + Scheme-only together form one logical "Element" facet in the UI.
-  # Choices inside that group are OR-combined: ticking Sample alongside
-  # Scheme-only must yield Samples plus scheme-only Reactions, not the empty
-  # intersection.
+  # Only globally shared labels (access_level 2) may ever surface on the public
+  # publication page — a user's private (0), group (1) or review-only (3)
+  # labels must never leak. Every label query joins through this clause, so an
+  # id a client makes up simply matches nothing. The alias `ul` must refer to
+  # the candidate user_labels row in the surrounding query.
+  PUBLIC_USER_LABEL_SCOPE = 'ul.access_level = 2 AND ul.deleted_at IS NULL'
+
+  # Sample, Reaction, Scheme-only and Molecule Archive together form the one
+  # "Data type" facet in the UI. Choices inside that group are OR-combined:
+  # ticking Sample alongside Scheme-only must yield Samples plus scheme-only
+  # Reactions, not the empty intersection. Molecule Archive is the subset of
+  # Sample with an x-vial tag, so once Sample is ticked it adds nothing.
   #
   # The "Reaction" choice means *full* reactions only — scheme-only reactions
   # are a sibling choice surfaced through the scheme_only flag, so picking
@@ -59,22 +81,32 @@ module RepoSearchFacetHelpers
   # 'Reaction', so a bare `element_type = 'Reaction'` would wrongly include
   # them). scheme_only == false keeps the same global AND restriction.
   def filter_by_element_group(scope, types, scheme_only)
-    type_list = Array(types).map(&:to_s).select { |t| SUPPORTED_ELEMENT_TYPES.include?(t) }
-    return element_or_scheme_scope(scope, type_list) if scheme_only == true
-
-    exclude_scheme = scheme_only == false || type_list.include?('Reaction')
-    scope = filter_by_scheme_only(scope, false) if exclude_scheme
-    type_list.any? ? scope.where(element_type: type_list) : scope
+    scope = filter_by_scheme_only(scope, false) if scheme_only == false
+    clauses = element_group_clauses(Array(types).map(&:to_s), scheme_only == true)
+    clauses.empty? ? scope : scope.where(clauses.map { |c| "(#{c})" }.join(' OR '))
   end
 
-  SCHEME_ONLY_REACTION_CLAUSE =
-    "(publications.element_type = 'Reaction' AND " \
-    "COALESCE((publications.taggable_data ->> 'scheme_only')::boolean, FALSE) = TRUE)"
+  def element_group_clauses(types, scheme_only)
+    element_type = search_column(:element_type)
+    clauses = []
+    clauses << "#{element_type} = 'Sample'" if types.include?('Sample')
+    clauses << "#{element_type} = 'Reaction' AND #{scheme_only_clause(value: false)}" if types.include?('Reaction')
+    clauses << "#{element_type} = 'Reaction' AND #{scheme_only_clause}" if scheme_only
+    clauses << molecule_archive_clause if types.include?(MOLECULE_ARCHIVE)
+    clauses
+  end
 
-  def element_or_scheme_scope(scope, type_list)
-    return scope.where(SCHEME_ONLY_REACTION_CLAUSE) if type_list.empty?
-
-    scope.where("publications.element_type IN (?) OR #{SCHEME_ONLY_REACTION_CLAUSE}", type_list)
+  # Samples tagged with an x-vial number are the physical samples in the
+  # Molecule Archive. The tag is local, so this needs no Compound Platform data.
+  # On the MV path the same test is precomputed in v_publication_search.molecule_archive.
+  def molecule_archive_clause
+    <<~SQL.squish
+      publications.element_type = 'Sample' AND publications.element_id IN (
+        SELECT et.taggable_id FROM element_tags et
+        WHERE et.taggable_type = 'Sample'
+          AND COALESCE(et.taggable_data -> 'xvial' ->> 'num', '') <> ''
+      )
+    SQL
   end
 
   # Free-text search across IUPAC name, InChI, InChIKey, canonical SMILES
@@ -246,6 +278,28 @@ module RepoSearchFacetHelpers
     SQL
   end
 
+  # Restrict to publications tagged with one of the selected public user
+  # labels. Publication#publish_user_labels copies only access_level 2 ids
+  # into publications.taggable_data['user_labels'] on accept, but the join
+  # re-checks the access level so a stale or hand-crafted id cannot widen the
+  # result set. `user_labels` is a jsonb array of integer ids; `@>` also
+  # copes with the rows where the key is absent or holds a JSON null.
+  def filter_by_user_labels(scope, label_ids)
+    return scope if label_ids.blank?
+
+    ids = Array(label_ids).map(&:to_i).reject(&:zero?)
+    return scope if ids.empty?
+
+    scope.where(<<~SQL.squish, ids)
+      EXISTS (
+        SELECT 1 FROM user_labels ul
+        WHERE #{PUBLIC_USER_LABEL_SCOPE}
+          AND ul.id IN (?)
+          AND publications.taggable_data -> 'user_labels' @> to_jsonb(ul.id)
+      )
+    SQL
+  end
+
   def filter_by_structure(scope, sample_ids)
     return scope if sample_ids.nil?
     return scope.none if sample_ids.empty?
@@ -266,11 +320,24 @@ module RepoSearchFacetHelpers
   # Facet aggregations
   # ------------------------------------------------------------------
 
+  # Render a scope as SQL for splicing into a raw facet query, or nil when
+  # the scope can match nothing. `.none` yields an ActiveRecord::NullRelation
+  # whose `to_sql` is the empty string, which would splice `FROM ()` into the
+  # statement and raise PG::SyntaxError — this is what a structure search with
+  # zero hits produces (see filter_by_structure). A scope that matches nothing
+  # has no facet values by definition, so callers short-circuit to an empty
+  # list instead of asking the database.
+  def facet_scope_sql(scope)
+    scope.to_sql.presence
+  end
+
   def facet_years(scope)
     # Order by year DESC (newest first) so the facet reads chronologically
     # — `.group(...).count` against ActiveRecord drops the ORDER BY, hence
     # the explicit raw query.
-    sub_sql = scope.unscope(:order).select(:id).to_sql
+    sub_sql = facet_scope_sql(scope.unscope(:order).select(:id))
+    return [] if sub_sql.nil?
+
     sql = <<~SQL.squish
       SELECT EXTRACT(YEAR FROM p.published_at)::int AS year, COUNT(*) AS cnt
       FROM publications p
@@ -295,7 +362,13 @@ module RepoSearchFacetHelpers
       scheme_cnt = scope.where(element_type: 'Reaction').where(scheme_only_clause).count
       rows['Reaction'] = [rows['Reaction'] - scheme_cnt, 0].max
     end
-    rows.map { |t, c| { value: t, count: c } }
+    with_molecule_archive_count(rows, scope).map { |t, c| { value: t, count: c } }
+  end
+
+  # Always present, like the scheme_only count, so the choice stays on screen
+  # even when the other filters leave no archive sample.
+  def with_molecule_archive_count(rows, scope)
+    rows.merge(MOLECULE_ARCHIVE => scope.where(molecule_archive_clause).count)
   end
 
   def facet_contributors(scope)
@@ -316,7 +389,9 @@ module RepoSearchFacetHelpers
   end
 
   def facet_authors(scope, limit: 50)
-    sub_sql = scope.select(:element_type, :element_id).to_sql
+    sub_sql = facet_scope_sql(scope.select(:element_type, :element_id))
+    return [] if sub_sql.nil?
+
     sql = <<~SQL.squish
       SELECT pa.author_id::int AS uid, COUNT(*) AS cnt
       FROM publication_authors pa
@@ -344,7 +419,9 @@ module RepoSearchFacetHelpers
   end
 
   def facet_reaction_types(scope, limit: 50)
-    sub_sql = scope.where(element_type: 'Reaction').select(:element_id).to_sql
+    sub_sql = facet_scope_sql(scope.where(element_type: 'Reaction').select(:element_id))
+    return [] if sub_sql.nil?
+
     sql = <<~SQL.squish
       SELECT r.rxno AS value, COUNT(*) AS cnt
       FROM reactions r
@@ -367,7 +444,9 @@ module RepoSearchFacetHelpers
   end
 
   def facet_ontologies(scope, limit: 50)
-    sub_sql = scope.select(:id, :element_type, :element_id).to_sql
+    sub_sql = facet_scope_sql(scope.select(:id, :element_type, :element_id))
+    return [] if sub_sql.nil?
+
     # Inner join the in-scope publications to publication_ontologies and
     # group on term_id. Counting distinct publication ids gives the
     # expected per-term hit count even when an analysis appears on
@@ -391,7 +470,9 @@ module RepoSearchFacetHelpers
   end
 
   def facet_institutions(scope, limit: 50)
-    sub_sql = scope.select(:id).to_sql
+    sub_sql = facet_scope_sql(scope.select(:id))
+    return [] if sub_sql.nil?
+
     sql = <<~SQL.squish
       SELECT TRIM(aff.value) AS institution, COUNT(DISTINCT p.id) AS cnt
       FROM publications p,
@@ -408,7 +489,9 @@ module RepoSearchFacetHelpers
   end
 
   def facet_embargoes(scope, limit: 50)
-    sub_sql = scope.select(:id, :element_type, :element_id).to_sql
+    sub_sql = facet_scope_sql(scope.select(:id, :element_type, :element_id))
+    return [] if sub_sql.nil?
+
     sql = <<~SQL.squish
       SELECT label, COUNT(DISTINCT pub_id) AS cnt
       FROM (
@@ -434,6 +517,33 @@ module RepoSearchFacetHelpers
     SQL
     ActiveRecord::Base.connection.exec_query(sql).to_a.map do |r|
       { value: r['label'], count: r['cnt'].to_i }
+    end
+  end
+
+  def facet_user_labels(scope, limit: 50)
+    sub_sql = facet_scope_sql(scope.unscope(:order).select(:id))
+    return [] if sub_sql.nil?
+
+    sql = <<~SQL.squish
+      SELECT ul.id AS value, ul.title AS label, ul.color AS color, COUNT(DISTINCT p.id) AS cnt
+      FROM publications p
+      INNER JOIN user_labels ul
+        ON #{PUBLIC_USER_LABEL_SCOPE}
+       AND p.taggable_data -> 'user_labels' @> to_jsonb(ul.id)
+      WHERE p.id IN (#{sub_sql})
+      GROUP BY ul.id, ul.title, ul.color
+      ORDER BY cnt DESC, ul.title ASC
+      LIMIT #{limit.to_i}
+    SQL
+    user_label_facet_rows(sql)
+  end
+
+  # Shared by the live and the MV facet builders: same columns, same shape.
+  # `color` rides along so the panel can draw the chip the way the review
+  # page does.
+  def user_label_facet_rows(sql)
+    ActiveRecord::Base.connection.exec_query(sql).to_a.map do |r|
+      { value: r['value'], label: r['label'], color: r['color'], count: r['cnt'].to_i }
     end
   end
 
@@ -557,6 +667,20 @@ module RepoSearchFacetHelpers
         AND LOWER(c.label) ILIKE ?
         AND #{PUBLISHED_ELEMENTS_ANCESTRY_EXISTS}
       ORDER BY c.label
+      LIMIT ?
+    SQL
+    ActiveRecord::Base.connection.exec_query(sql).to_a.map(&:symbolize_keys)
+  end
+
+  # Public labels only, so the dropdown can never suggest a private one.
+  def autocomplete_user_labels(query, limit: DEFAULT_FACET_VALUE_LIMIT)
+    like = "%#{ActiveRecord::Base.send(:sanitize_sql_like, query.to_s.downcase)}%"
+    sql = ActiveRecord::Base.send(:sanitize_sql_array, [<<~SQL.squish, like, limit.to_i])
+      SELECT ul.id AS value, ul.title AS label, ul.color AS color
+      FROM user_labels ul
+      WHERE #{PUBLIC_USER_LABEL_SCOPE}
+        AND LOWER(ul.title) ILIKE ?
+      ORDER BY ul.position, ul.title
       LIMIT ?
     SQL
     ActiveRecord::Base.connection.exec_query(sql).to_a.map(&:symbolize_keys)
@@ -719,6 +843,38 @@ module RepoSearchFacetHelpers
     end
   end
 
+  # Returns { publication_id => { provided_by:, group: } } for Sample
+  # publications whose archive sample has a Compound Platform record in the local
+  # copy. The newest record wins when an x-vial number has several. The MV path
+  # reads the same values off the view row instead.
+  def archive_by_publication_id(publications)
+    pubs = publications.select { |pub| pub.element_type == 'Sample' }
+    return {} if pubs.empty?
+
+    sql = ActiveRecord::Base.send(:sanitize_sql_array, [<<~SQL.squish, pubs.map(&:element_id)])
+      SELECT DISTINCT ON (et.taggable_id)
+             et.taggable_id AS sample_id,
+             cod.x_data ->> 'provided_by' AS provided_by,
+             cod.x_data ->> 'group' AS group_label
+      FROM element_tags et
+      INNER JOIN compound_open_data_caches cod
+        ON cod.x_data ->> 'xid' = et.taggable_data -> 'xvial' ->> 'num'
+      WHERE et.taggable_type = 'Sample' AND et.taggable_id IN (?)
+      ORDER BY et.taggable_id, cod.x_created_at DESC NULLS LAST, cod.x_id DESC NULLS LAST, cod.id DESC
+    SQL
+    by_sample = ActiveRecord::Base.connection.exec_query(sql).to_a.index_by { |r| r['sample_id'] }
+    pubs.each_with_object({}) do |pub, h|
+      row = by_sample[pub.element_id]
+      entry = row && archive_entry(row['provided_by'], row['group_label'])
+      h[pub.id] = entry if entry
+    end
+  end
+
+  # One hit's { provided_by:, group: }, blanks dropped; nil when it has neither.
+  def archive_entry(provided_by, group)
+    { provided_by: provided_by.presence, group: group.presence }.compact.presence
+  end
+
   # Returns { publication_id => { count: 0|1, com: 0|1 } } for the X-Vial
   # badge on the faceted publication list. `count` flags samples that carry
   # an xvial number tag; `com` flags rows whose molecule appears in the
@@ -738,8 +894,16 @@ module RepoSearchFacetHelpers
 
   def xvial_id_sets(publications, show_com)
     grouped = publications.group_by(&:element_type)
-    sample_cnt, sample_com = sample_xvial_ids((grouped['Sample'] || []).map(&:element_id), show_com)
-    reaction_cnt, reaction_com = reaction_xvial_ids((grouped['Reaction'] || []).map(&:element_id), show_com)
+    sample_ids = grouped.fetch('Sample', []).map(&:element_id)
+    reaction_ids = grouped.fetch('Reaction', []).map(&:element_id)
+
+    # The tag counts run first so a failing COM lookup (see safe_com_xvial_ids)
+    # cannot abort a still-pending count query in the same transaction.
+    sample_cnt = sample_xvial_cnt_ids(sample_ids)
+    reaction_cnt = reaction_xvial_cnt_ids(reaction_ids)
+    sample_com = sample_xvial_com_ids(sample_ids, show_com)
+    reaction_com = reaction_xvial_com_ids(reaction_ids, show_com)
+
     {
       'Sample' => [sample_cnt.to_set, sample_com.to_set],
       'Reaction' => [reaction_cnt.to_set, reaction_com.to_set],
@@ -755,49 +919,67 @@ module RepoSearchFacetHelpers
     }
   end
 
-  def sample_xvial_ids(sample_ids, show_com)
-    return [[], []] if sample_ids.blank?
+  def sample_xvial_cnt_ids(sample_ids)
+    return [] if sample_ids.blank?
 
     cnt_join = <<~SQL.squish
       INNER JOIN element_tags e ON e.taggable_type = 'Sample' AND e.taggable_id = samples.id
         AND e.taggable_data -> 'xvial' IS NOT NULL AND e.taggable_data -> 'xvial' ->> 'num' != ''
     SQL
-    cnt_ids = Sample.joins(cnt_join).where(id: sample_ids).distinct.pluck(:id)
-
-    com_ids = []
-    if show_com
-      com_join = <<~SQL.squish
-        INNER JOIN molecules m ON m.id = samples.molecule_id
-        INNER JOIN com_xvial(true) a ON a.x_inchikey = m.inchikey
-      SQL
-      com_ids = Sample.joins(com_join).where(id: sample_ids).distinct.pluck(:id)
-    end
-    [cnt_ids, com_ids]
+    Sample.joins(cnt_join).where(id: sample_ids).distinct.pluck(:id)
   end
 
-  def reaction_xvial_ids(reaction_ids, show_com)
-    return [[], []] if reaction_ids.blank?
+  def sample_xvial_com_ids(sample_ids, show_com)
+    return [] if sample_ids.blank? || !show_com
+
+    com_join = <<~SQL.squish
+      INNER JOIN molecules m ON m.id = samples.molecule_id
+      INNER JOIN com_xvial(true) a ON a.x_inchikey = m.inchikey
+    SQL
+    safe_com_xvial_ids('Sample') do
+      Sample.joins(com_join).where(id: sample_ids).distinct.pluck(:id)
+    end
+  end
+
+  def reaction_xvial_cnt_ids(reaction_ids)
+    return [] if reaction_ids.blank?
 
     cnt_join = <<~SQL.squish
       INNER JOIN element_tags e ON e.taggable_type = 'Sample' AND e.taggable_id = reactions_samples.sample_id
         AND e.taggable_data -> 'xvial' IS NOT NULL AND e.taggable_data -> 'xvial' ->> 'num' != ''
     SQL
-    cnt_ids = ReactionsSample.joins(cnt_join)
-                             .where(type: 'ReactionsProductSample', reaction_id: reaction_ids)
-                             .distinct.pluck(:reaction_id)
+    ReactionsSample.joins(cnt_join)
+                   .where(type: 'ReactionsProductSample', reaction_id: reaction_ids)
+                   .distinct.pluck(:reaction_id)
+  end
 
-    com_ids = []
-    if show_com
-      com_join = <<~SQL.squish
-        INNER JOIN samples s ON reactions_samples.sample_id = s.id AND s.deleted_at IS NULL
-        INNER JOIN molecules m ON m.id = s.molecule_id
-        INNER JOIN com_xvial(true) a ON a.x_inchikey = m.inchikey
-      SQL
-      com_ids = ReactionsSample.joins(com_join)
-                               .where(type: 'ReactionsProductSample', reaction_id: reaction_ids)
-                               .distinct.pluck(:reaction_id)
+  def reaction_xvial_com_ids(reaction_ids, show_com)
+    return [] if reaction_ids.blank? || !show_com
+
+    com_join = <<~SQL.squish
+      INNER JOIN samples s ON reactions_samples.sample_id = s.id AND s.deleted_at IS NULL
+      INNER JOIN molecules m ON m.id = s.molecule_id
+      INNER JOIN com_xvial(true) a ON a.x_inchikey = m.inchikey
+    SQL
+    safe_com_xvial_ids('Reaction') do
+      ReactionsSample.joins(com_join)
+                     .where(type: 'ReactionsProductSample', reaction_id: reaction_ids)
+                     .distinct.pluck(:reaction_id)
     end
-    [cnt_ids, com_ids]
+  end
+
+  # com_xvial() reads the local copy of the Compound Platform data, which should
+  # not fail; if it does, the COM flag is only a badge decoration, so degrade to
+  # "no COM data" and keep serving the publication list. Once one lookup fails,
+  # skip the rest of the request's lookups — they would fail the same way.
+  def safe_com_xvial_ids(label)
+    return [] if @com_xvial_unavailable
+
+    yield
+  rescue ActiveRecord::StatementInvalid => e
+    @com_xvial_unavailable = true
+    Rails.logger.warn("RepoSearch xvial COM lookup (#{label}) failed: #{e.message}")
+    []
   end
 end
 # rubocop:enable Metrics/ModuleLength

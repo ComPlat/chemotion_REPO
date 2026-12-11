@@ -2,7 +2,7 @@ import React, { useContext } from 'react';
 import { Form, Button } from 'react-bootstrap';
 
 import QuillViewer from 'src/components/QuillViewer';
-import { getAttachmentFromContainer } from 'src/utilities/imageHelper';
+import { containerHasFiles, getAttachmentFromContainer } from 'src/utilities/imageHelper';
 import ImageModal from 'src/components/common/ImageModal';
 import PrintCodeButton from 'src/components/common/PrintCodeButton';
 import SpectraActions from 'src/stores/alt/actions/SpectraActions';
@@ -167,6 +167,7 @@ const AnalysisHeader = ({ container, readonly }) => {
           ? <i className="fa fa-ban text-body-tertiary fs-2 text-center d-block" /> 
           : <ImageModal
             attachment={attachment}
+            hasFiles={containerHasFiles(container)}
             popObject={{
               title: container.name,
             }}

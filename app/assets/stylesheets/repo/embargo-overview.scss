@@ -1,3 +1,4 @@
+// Muted grey and link blue darkened to reach the WCAG AA contrast of 4.5:1.
 .repo-embargo-container {
   margin-top: 20px;
   background: #ffffff;
@@ -40,7 +41,7 @@
   padding: 12px 16px;
   background: #f8f9fa;
   border-bottom: 2px solid #e2e8f0;
-  color: #718096;
+  color: #647287;
   font-size: 0.7rem;
   font-weight: 800;
   text-transform: uppercase;
@@ -70,7 +71,7 @@
 
   .record-id-col {
     font-weight: 800;
-    color: #3182ce;
+    color: #2d78be;
     font-size: 0.95rem;
     padding-right: 15px;
     cursor: pointer;
@@ -117,7 +118,7 @@
         }
         .leader-aff {
           font-size: 0.75rem;
-          color: #718096;
+          color: #647287;
           line-height: 1.4;
           display: -webkit-box;
           -webkit-line-clamp: 3;
@@ -148,7 +149,7 @@
   .toggle-btn {
       display: inline-block;
       margin-top: 6px;
-      color: #3182ce;
+      color: #2d78be;
       font-size: 0.7rem;
       font-weight: 700;
       cursor: pointer;
@@ -173,7 +174,7 @@
           max-height: 4.5em;
           overflow: hidden;
           font-size: 0.75rem;
-          color: #718096;
+          color: #647287;
           font-style: italic;
           line-height: 1.5;
           word-break: break-word;
@@ -184,6 +185,14 @@
       }
   }
 
+}
+
+/* An anonymous account gets no review comments, so its overview has no Comment column */
+.without-comments {
+  .embargo-table-header,
+  .embargo-row {
+    grid-template-columns: 1.2fr 2.5fr 3fr 380px;
+  }
 }
 
 .status-block {
@@ -202,8 +211,12 @@
     color: white;
 
     &.pending { background: #ed8936; }
-    &.reviewed { background: #3182ce; }
+    &.reviewed { background: #2d78be; }
     &.accepted { background: #38a169; }
+
+    // Bootstrap's bg-* utilities are too light behind white text.
+    &.bg-success { background-color: #40832a !important; }
+    &.bg-warning { color: #212529; }
   }
 
   .status-values {

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Job to automatically upload publication data to NMRXiv when publication state changes to 'completed'
+# Job to automatically upload publication data to nmrXiv when publication state changes to 'completed'
 class NmrxivAutoUploadJob < ApplicationJob
   queue_as :nmrxiv_auto_upload
 

@@ -9,12 +9,25 @@ import { ClipboardCopyBtn } from 'src/repo/repoHome/RepoCommon';
  * @param {Object} props - Component properties
  * @returns {React.ReactElement} Analysis ID link section
  */
-const AnalysisIDLink = ({ analysis, isPublic, insText }) => {
+const AnalysisIDLink = ({
+  analysis, isPublic, insText, noLink
+}) => {
   const instrumentTextStyle = {
     marginLeft: '30px',
     display: 'inline-block',
     fontWeight: 'bold',
   };
+
+  // The analysis of a scheme-only reaction has no dataset page to link to.
+  if (noLink) {
+    return (
+      <div className="sub-title d-flex align-items-center">
+        <b>Analysis ID:</b>
+        <span className="ms-1">{`CRD-${analysis.pub_id}`}</span>
+        {isPublic === false && <span style={instrumentTextStyle}>{insText}</span>}
+      </div>
+    );
+  }
 
   return isPublic === false ? (
     <div className="sub-title d-flex align-items-center">
@@ -56,10 +69,12 @@ AnalysisIDLink.propTypes = {
   analysis: PropTypes.object.isRequired,
   isPublic: PropTypes.bool.isRequired,
   insText: PropTypes.string,
+  noLink: PropTypes.bool,
 };
 
 AnalysisIDLink.defaultProps = {
   insText: '',
+  noLink: false,
 };
 
 export default AnalysisIDLink;

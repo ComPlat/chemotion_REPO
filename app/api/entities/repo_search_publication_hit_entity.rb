@@ -29,7 +29,7 @@ module Entities
       pub.element_type == 'Sample' ? pub.element.try(:molecule_id) : nil
     end
     expose :doi do |pub|
-      pub.doi&.full_doi
+      pub.public_doi&.full_doi
     end
     expose :svg_file do |pub|
       element = pub.element
@@ -93,6 +93,16 @@ module Entities
     end
     expose :xvial_com do |pub, opts|
       opts.dig(:xvial_by_pub_id, pub.id, :com) || 0
+    end
+    # The Molecule Archive data type: a Sample whose sample carries an x-vial
+    # tag, which is what the xvial count flags for Sample publications.
+    expose :molecule_archive do |pub, opts|
+      pub.element_type == 'Sample' && opts.dig(:xvial_by_pub_id, pub.id, :count).to_i.positive?
+    end
+    # Molecule Archive attributes ({ provided_by:, group: }), nil when the
+    # sample has no Compound Platform record.
+    expose :archive do |pub, opts|
+      opts.dig(:archive_by_pub_id, pub.id)
     end
   end
 end

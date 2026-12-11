@@ -29,7 +29,11 @@ module EmbargoHelpers
             end
       es = Publication.where(element_type: 'Collection', element_id: cols.pluck(:id)).order(Arel.sql("taggable_data->>'label' ASC")) unless cols&.empty?
     end
-    { repository: es, current_user: { id: current_user.id, type: current_user.type, is_reviewer: is_reviewer, is_submitter: is_submitter } }
+    {
+      repository: es&.map { |pub| pub.seen_by(current_user) },
+      current_user: { id: current_user.id, type: current_user.type, is_reviewer: is_reviewer,
+                      is_submitter: is_submitter },
+    }
   rescue StandardError => e
     Publication.repo_log_exception(e, { is_submit: is_submit, user_id: current_user&.id, is_reviewer: is_reviewer, is_embargo_viewer: is_embargo_viewer })
     { error: e.message }
@@ -42,6 +46,7 @@ module EmbargoHelpers
     when 'Reaction'
       CollectionsReaction
     end.create_in_collection(element['id'], [embargo.id])
+    embargo.publication&.refresh_embargo_metadata
     { element: element, new_embargo: embargo,
       is_new_embargo: is_new,
       message: "#{element['type']} [#{element['title']}] has been assigned to Embargo Bundle [#{embargo.label}]" }
@@ -113,7 +118,9 @@ module EmbargoHelpers
 
   def move_embargo(embargo_collection, params, current_user)
     element = params[:element]
-    new_embargo_collection = Repo::EmbargoHandler.find_or_create_embargo(params[:new_embargo]&.to_i, current_user) if params[:new_embargo].present? && params[:new_embargo]&.to_i >= 0
+    if params[:new_embargo].present? && params[:new_embargo].to_i >= 0
+      new_embargo_collection = Repo::EmbargoHandler.find_or_create_embargo(params[:new_embargo].to_i, current_user)
+    end
     case element['type']
     when 'Sample'
       CollectionsSample

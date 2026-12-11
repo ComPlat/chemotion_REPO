@@ -1,7 +1,8 @@
-import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import PropTypes from 'prop-types';
 import { Modal, Button, ButtonToolbar } from 'react-bootstrap';
 import { GenInterface } from 'chem-generic-ui';
+import { cloneDeep } from 'lodash';
 
 // Reusable styles
 const styles = {
@@ -18,48 +19,37 @@ const styles = {
 // Constants for reusability
 const MODAL_CONFIG = {
   dialogClassName: 'news-preview-dialog',
-  titleTemplate: name => `Template Example for ${name}`,
+  titleTemplate: name => (name ? `Template Example for ${name}` : 'Template Example'),
   buttonTitle: 'View Template Example',
+};
+
+// GenInterface edits `generic` in place and hands it back through fnChange, so
+// the example works on its own copy: the grid row's properties_release is what
+// the Download button exports, and the example's input must not reach it.
+const exampleOf = element => {
+  const release = element.properties_release || {};
+  return {
+    ...cloneDeep(element),
+    properties_release: cloneDeep(release),
+    properties: cloneDeep(release),
+  };
 };
 
 const RepoGenericTemplateModal = ({ element, name }) => {
   const [modalShow, setModalShow] = useState(false);
-  const [currentElement, setCurrentElement] = useState(element);
+  const [example, setExample] = useState(null);
 
-  // Sync local state with prop changes
-  useEffect(() => {
-    setCurrentElement(element);
+  // Every open starts from the row as released.
+  const handleModalShow = useCallback(() => {
+    setExample(exampleOf(element));
+    setModalShow(true);
   }, [element]);
-
-  // Memoized handlers to prevent unnecessary re-renders
-  const handleModalShow = useCallback(() => setModalShow(true), []);
   const handleModalHide = useCallback(() => setModalShow(false), []);
 
-  // Handle element changes from GenInterface
-  const handleElementChange = useCallback(updatedElement => {
-    setCurrentElement(updatedElement);
+  // The form re-renders only when a new object lands in state.
+  const handleExampleChange = useCallback(updated => {
+    setExample({ ...updated });
   }, []);
-
-  // Memoize the element with properties to avoid recreating on each render
-  const elementWithProperties = useMemo(
-    () => ({
-      ...currentElement,
-      properties: currentElement.properties_release || {},
-    }),
-    [currentElement]
-  );
-
-  // Memoized GenInterface props to prevent unnecessary re-renders
-  const genInterfaceProps = useMemo(
-    () => ({
-      generic: elementWithProperties,
-      fnChange: handleElementChange,
-      isPreview: false,
-      isActiveWF: false,
-      fnNavi: () => {},
-    }),
-    [elementWithProperties, handleElementChange]
-  );
 
   return (
     <>
@@ -79,20 +69,19 @@ const RepoGenericTemplateModal = ({ element, name }) => {
         size="xl"
       >
         <Modal.Header closeButton>
-          <Modal.Title>
-            {MODAL_CONFIG.title}
-            {name ? ` for ${name}` : ''}
-          </Modal.Title>
+          <Modal.Title>{MODAL_CONFIG.titleTemplate(name)}</Modal.Title>
         </Modal.Header>
 
         <Modal.Body style={styles.modalBody}>
-          <GenInterface
-            generic={genInterfaceProps.generic}
-            fnChange={genInterfaceProps.fnChange}
-            isPreview={genInterfaceProps.isPreview}
-            isActiveWF={genInterfaceProps.isActiveWF}
-            fnNavi={genInterfaceProps.fnNavi}
-          />
+          {example ? (
+            <GenInterface
+              generic={example}
+              fnChange={handleExampleChange}
+              isPreview={false}
+              isActiveWF={false}
+              fnNavi={() => {}}
+            />
+          ) : null}
         </Modal.Body>
 
         <Modal.Footer>

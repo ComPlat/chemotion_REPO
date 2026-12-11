@@ -7,6 +7,9 @@ import { DropTarget } from 'react-dnd';
 import ColoredOverlay from 'src/components/common/ColoredOverlay';
 import { targetContainerDataField } from 'src/utilities/DndConst';
 import AttachmentFetcher from 'src/fetchers/AttachmentFetcher';
+// On published (public) pages the AttachmentFetcher routes are authenticated and
+// fail for anonymous visitors, so downloads go through the public counterparts.
+import PublicFetcher from 'src/repo/fetchers/PublicFetcher';
 import { absOlsTermId } from 'chem-generic-ui';
 import { GenericDSMisType } from 'src/apps/generic/Utils';
 
@@ -22,8 +25,9 @@ class ContainerDatasetField extends Component {
         variant="danger"
         onClick={() => handleRemove(datasetContainer)}
         disabled={disabled}
+        aria-label="remove dataset"
       >
-        <i className="fa fa-trash-o" />
+        <i className="fa fa-trash-o" aria-hidden="true" />
       </Button>
     );
   }
@@ -31,8 +35,14 @@ class ContainerDatasetField extends Component {
   render() {
     const {
       connectDropTarget, isOver, canDrop, datasetContainer, handleUndo, kind,
-      handleModalOpen, disabled
+      handleModalOpen, disabled, isPublic
     } = this.props;
+    const downloadZip = isPublic
+      ? () => PublicFetcher.downloadZip(datasetContainer.id)
+      : () => AttachmentFetcher.downloadZip(datasetContainer.id);
+    const downloadDataset = isPublic
+      ? () => PublicFetcher.downloadDataset(datasetContainer.id)
+      : () => AttachmentFetcher.downloadDataset(datasetContainer.id);
     if (datasetContainer.is_deleted) {
       return (
         <div className="d-flex">
@@ -43,8 +53,9 @@ class ContainerDatasetField extends Component {
             variant="danger"
             onClick={() => handleUndo(datasetContainer)}
             disabled={disabled}
+            aria-label="restore dataset"
           >
-            <i className="fa fa-undo" />
+            <i className="fa fa-undo" aria-hidden="true" />
           </Button>
         </div>
       );
@@ -55,9 +66,10 @@ class ContainerDatasetField extends Component {
         <Button
           size="xxsm"
           variant="success"
-          onClick={() => AttachmentFetcher.downloadDataset(datasetContainer.id)}
+          onClick={downloadDataset}
+          aria-label="download metadata"
         >
-          <i className="fa fa-download" />
+          <i className="fa fa-download" aria-hidden="true" />
         </Button>
       </OverlayTrigger>
     );
@@ -73,8 +85,8 @@ class ContainerDatasetField extends Component {
           <ButtonToolbar>
             {gdsDownload}
             <OverlayTrigger placement="top" overlay={<Tooltip id="download data">download data + metadata</Tooltip>}>
-              <Button size="xxsm" variant="info" onClick={() => AttachmentFetcher.downloadZip(datasetContainer.id)}>
-                <i className="fa fa-download" />
+              <Button size="xxsm" variant="info" onClick={downloadZip} aria-label="download data and metadata">
+                <i className="fa fa-download" aria-hidden="true" />
               </Button>
             </OverlayTrigger>
             {this.removeButton(datasetContainer)}
@@ -102,12 +114,14 @@ ContainerDatasetField.propTypes = {
   handleUndo: PropTypes.func.isRequired,
   kind: PropTypes.string,
   handleModalOpen: PropTypes.func.isRequired,
+  isPublic: PropTypes.bool,
 };
 
 ContainerDatasetField.defaultProps = {
   readOnly: false,
   handleRemove: () => {},
   disabled: false,
+  isPublic: false,
 };
 
 export default DropTarget(

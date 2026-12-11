@@ -40,8 +40,68 @@
 }
 
 
-.review-entries > tbody > tr > td {
-  border-top: 1
+/* Review entry list. Styled to match the publication search results rather than
+   a striped table: a flat white list whose rows are separated by a hairline,
+   tinted on hover, and highlighted when their detail is open.
+   The .review-list-search scope keeps these above the Bootstrap .table
+   defaults without !important. */
+.review-list-search .review-entries {
+  --bs-table-bg: transparent;
+
+  margin-bottom: 0;
+
+  > tbody {
+    /* Bootstrap 5 gives tbody a 2px group border; the per-row hairline below
+       is the only separator this list wants. */
+    border-top: 0;
+  }
+
+  > tbody > tr {
+    background-color: transparent;
+    transition: background 0.12s ease;
+
+    > td {
+      padding: 14px 8px;
+      border: 0;
+      border-bottom: 1px solid #eef1f3;
+      background-color: transparent;
+    }
+
+    &:hover > td {
+      background-color: rgba(36, 149, 207, 0.05);
+    }
+  }
+
+  /* Row whose element is open in the detail pane. .list_focus_on also carries
+     the shared blue border/background from repo-home.scss; here the accent is a
+     left rule, as on the publication list. */
+  > tbody > tr.list_focus_on {
+    border: 0;
+
+    > td {
+      background-color: #f0f8ff;
+      box-shadow: inset 3px 0 0 0 #337ab7;
+    }
+  }
+}
+
+/* Count line above the list, mirroring .repo-search-section-header. */
+.review-list-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #eef1f3;
+}
+
+.review-list-count {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: $chemstrap-graphite;
 }
 
 .public-element {
@@ -74,16 +134,65 @@
   overflow: visible;
 }
 
-/* RepoPubl container styles */
-.repo-publ-container-split {
-  /* Split view: full height minus top header (120px) and bottom footer (40px) */
+/* RepoPubl container styles. The height carrier is .repo-publ-container-fixed,
+   which the publication list wears with or without a detail open — otherwise
+   the list-only view grows past the fold and takes its pagination footer with
+   it. The Molecule Archive keeps the plain scrolling page, so it does not get
+   this class. */
+.repo-publ-container-fixed {
+  /* Full height minus top header (120px) and bottom footer (40px) */
   height: calc(100vh - 160px);
   overflow: hidden;
 }
 
-.home-content-with-fixed-header.sysinfo-closed .repo-publ-container-split {
+.home-content-with-fixed-header.sysinfo-closed .repo-publ-container-fixed {
   /* SysInfo closed: 60px header + 40px footer */
   height: calc(100vh - 100px);
+}
+
+/* Publication list with no detail open. Same height chain as the split view,
+   minus the second pane: the wrappers hand 100% height down to the results
+   pane, only the result <ul> scrolls, and the pagination footer stays pinned at
+   the bottom of the viewport. */
+.repo-publ-full-view,
+.repo-publ-full-view .repo-publ-full-list {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+.repo-publ-full-view .repo-search-results-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.repo-publ-full-view .repo-search-results {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.repo-publ-full-view .repo-search-results > ul {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* Search & filters panel scrolls on its own rather than stretching the row. */
+.repo-publ-full-view .repo-search-inline-panel {
+  height: auto;
+  min-height: 0;
+  max-height: 100%;
+}
+
+.repo-publ-full-view .repo-search-footer {
+  flex: 0 0 auto;
 }
 
 /* Special handling for RepoPubl when item is selected (isPubElement=true) */
@@ -284,10 +393,466 @@
   overflow-y: scroll;
 }
 
+/* Review page layout: hand height down through the flex chain so the entry list
+   scrolls inside the left column and the pagination strip stays pinned at the
+   bottom of the viewport. Applies with or without a detail open — the list-only
+   view would otherwise grow past the fold and push the pagination controls out
+   of sight. The split-only rules further down add the detail pane and resizer.
+   These sit above the .home-content-with-fixed-header rules that flatten the
+   review heights, so every selector below keeps a higher specificity. */
+.repo-review-container {
+  display: flex;
+  flex-direction: column;
+  /* Full height minus top header (120px) and bottom footer (40px) */
+  height: calc(100vh - 160px);
+  overflow: hidden;
+}
+
+.home-content-with-fixed-header.sysinfo-closed .repo-review-container {
+  /* SysInfo closed: 60px header + 40px footer */
+  height: calc(100vh - 100px);
+}
+
+/* Search toolbar keeps its natural height; only the body below it flexes. */
+.repo-review-container > .repo-review-header {
+  flex: 0 0 auto;
+}
+
+/* nowrap is load-bearing: Bootstrap's .row wraps, and a multi-line flex
+   container sizes its line to the tallest item's content and never shrinks it,
+   so the columns would keep full height and simply get clipped. Single-line
+   makes align-items: stretch hand them the row's height instead. Same reason
+   .repo-publ-split-view sets it. */
+.repo-review-container > .repo-review-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+
+.repo-review-container .repo-review-list-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Split only: width comes from the inline style the drag writes, so the
+   Bootstrap col-md-4 class must not win over it. Gutters go too — the resizer's
+   line is the only separation, as on the publication page. */
+.repo-review-container-split .repo-review-list-col {
+  max-width: none;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* List-only view: the detail column is an empty placeholder that still hosts
+   the embargo modal (a portal, so it keeps working), and the body row no longer
+   wraps — so strip its gutter or it steals width beside the list. */
+.repo-review-container:not(.repo-review-container-split) > .repo-review-body > .review-element {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* The detail pane takes whatever the list leaves, and scrolls on its own. */
+.repo-review-container-split > .repo-review-body > .review-element {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
+  padding-left: 0;
+  padding-right: 12px;
+  height: auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* Drag handle between the two panes: a thin grab strip whose centred ::before
+   line is the visible divider, turning blue while hovered/focused/dragged.
+   Same treatment as .repo-publ-split-resizer. */
+.repo-review-container-split > .repo-review-body > .repo-review-resizer {
+  flex: 0 0 7px;
+  width: 7px;
+  align-self: stretch;
+  position: relative;
+  padding: 0;
+  margin-top: 0;
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+
+  &::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 1px;
+    transform: translateX(-50%);
+    background: #e6ebef;
+    transition: background 0.15s ease, width 0.15s ease;
+  }
+
+  &:hover::before,
+  &:focus::before,
+  &:active::before {
+    width: 3px;
+    background: $chemstrap-blue-dark;
+  }
+
+  &:focus {
+    outline: none;
+  }
+}
+
+/* Count line and pagination strip bracket the scrolling list; only the list
+   between them flexes. */
+.repo-review-container .repo-review-list-col > .review-list-header {
+  flex: 0 0 auto;
+}
+
+/* List fills the leftover column space and scrolls internally; the pagination
+   strip below it stays pinned. */
+.repo-review-container .repo-review-list-col > .review-list-search {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.repo-review-container .repo-review-list-col > .list-container-bottom {
+  flex: 0 0 auto;
+  padding: 8px 0;
+}
+
+/* Below Bootstrap's md breakpoint the two columns stack, so a fixed-height
+   container would just clip them. Fall back to one scrolling page and hand the
+   outer content area its scrollbar back (componentDidMount sets has-split-view
+   regardless of viewport width). */
+@media (max-width: 767.98px) {
+  .repo-review-container {
+    display: block;
+    height: auto;
+    overflow: visible;
+  }
+
+  .repo-review-container > .repo-review-body {
+    flex-wrap: wrap;
+  }
+
+  /* Nothing to drag once the panes stack. The list keeps the width the drag
+     wrote inline, so this is the one place that has to out-rank it. */
+  .repo-review-container-split > .repo-review-body > .repo-review-resizer {
+    display: none;
+  }
+
+  .repo-review-container-split .repo-review-list-col,
+  .repo-review-container-split > .repo-review-body > .review-element {
+    flex: 0 0 100% !important;
+    width: 100% !important;
+  }
+
+  .home-content-with-fixed-header.has-split-view:has(.repo-review-container) {
+    overflow-y: auto;
+  }
+}
+
 .embargo-list {
   height: calc(100vh - 200px);
   overflow-x: hidden;
   overflow-y: scroll;
+}
+
+/* Bundle toolbar: one wrapping flex row. The selects keep a readable minimum
+   and the actions follow them directly; the actions are the part that drops
+   onto a second line when the window is too narrow for both. */
+.repo-embargo-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  background: #fff;
+}
+
+.repo-embargo-toolbar-filters {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 8px;
+}
+
+.repo-embargo-bundle-select {
+  flex: 0 1 auto;
+  /* The longest bundle label (19 characters) is about 150px wide. */
+  width: 240px;
+  min-width: 170px;
+}
+
+/* Contributor filter: wider, as its placeholder is long. */
+.repo-embargo-contributor-select {
+  flex: 0 1 auto;
+  width: 420px;
+  min-width: 180px;
+}
+
+.repo-embargo-state-select {
+  flex: 0 1 auto;
+  width: 190px;
+  min-width: 150px;
+}
+
+/* A select that runs out of room must clip its label, not wrap it onto a
+   second line — a two-line placeholder makes the control taller than the one
+   beside it and drags the whole toolbar with it. */
+.repo-embargo-toolbar-filters {
+  .repo-select__value-container {
+    flex-wrap: nowrap;
+  }
+
+  .repo-select__placeholder,
+  .repo-select__single-value {
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+
+.repo-embargo-toolbar-actions {
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 6px;
+
+  /* Labels break between words otherwise, e.g. "Info. and DOIs" over three
+     lines, which then sets the height of the whole toolbar. The buttons are
+     as tall as the react-select controls beside them (38px), so the toolbar
+     reads as one row of equal controls; a <button> centres its label. */
+  > .btn {
+    white-space: nowrap;
+    min-height: 38px;
+  }
+
+  .btn-light {
+    border-color: #dfe3e8;
+    background-color: #fff;
+
+    &:hover:not(:disabled) {
+      background-color: #f2f6f9;
+    }
+  }
+}
+
+/* Entry list. Rows reuse the publication search result layout and styles
+   (.repo-search-result-row, see repo-search.scss); what follows is only what
+   the embargo list does differently. */
+.repo-embargo-results {
+  font-family: "Roboto", sans-serif;
+  color: $chemstrap-carbon;
+
+  .repo-search-result-row {
+    cursor: pointer;
+  }
+
+  /* The structure is an inline SVG (SVGView) rather than an <img>, so it has
+     to be told to fill the thumbnail box. react-inlinesvg 0.8 puts the class on
+     a wrapping <span>, not on the <svg>, so the <svg> is sized separately;
+     left alone it keeps its width/height attributes (1560x440 for a reaction
+     scheme) and spills over the neighbouring rows. */
+  .embargo-entry-svg-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .embargo-entry-svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+
+    > svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    rect {
+      opacity: 0;
+    }
+  }
+}
+
+/* Stands in for a structure whose file is missing, so the frame reads as an
+   absent image rather than as a rendering failure. */
+.svg-view-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: #ccd4da;
+  font-size: 22px;
+}
+
+.embargo-entry-dot {
+  margin: 0 5px;
+  color: #b9c2c9;
+}
+
+/* Sized like the badges beside it, so it does not make the row taller. */
+.embargo-entry-move.btn {
+  padding: 2px 6px;
+  font-size: 11px;
+  line-height: 1.2;
+  border-color: #dfe3e8;
+  background-color: #fff;
+}
+
+
+/* Embargo bundle view (a bundle is selected): same fixed-height split as the
+   review page. The bundle toolbar is pinned above both panes, the pagination
+   strip is pinned below the list, and only the entry list between them
+   scrolls. Like the review rules above, every selector here outranks the
+   .home-content-with-fixed-header rules that flatten .embargo-list back to
+   height: auto. */
+.repo-embargo-container-split {
+  display: flex;
+  flex-direction: column;
+  /* Full height minus top header (120px) and bottom footer (40px) */
+  height: calc(100vh - 160px);
+  overflow: hidden;
+}
+
+.home-content-with-fixed-header.sysinfo-closed .repo-embargo-container-split {
+  /* SysInfo closed: 60px header + 40px footer */
+  height: calc(100vh - 100px);
+}
+
+/* nowrap keeps the row single-line so align-items: stretch hands the columns
+   the row's height instead of letting them size to their content. */
+.repo-embargo-container-split > .repo-embargo-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+
+.repo-embargo-container-split .repo-embargo-list-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* Width comes from the inline style the drag writes, so Bootstrap's
+     col-md-4 max-width must not clamp it. */
+  max-width: none;
+}
+
+/* Toolbar on top, pagination at the bottom: fixed height. */
+.repo-embargo-container-split > .repo-embargo-header,
+.repo-embargo-container-split .repo-embargo-list-col > .list-container-bottom {
+  flex: 0 0 auto;
+}
+
+.repo-embargo-container-split .repo-embargo-list-col > .list-container-bottom {
+  padding: 8px 0;
+  border-top: 1px solid #eef1f3;
+}
+
+/* Hairlines mark where the scrolling list starts and ends. The border goes on
+   the card body because the card itself carries Bootstrap's .border-0. */
+.repo-embargo-container-split > .repo-embargo-header .card-body {
+  border-bottom: 1px solid #eef1f3;
+}
+
+/* The list takes the leftover column height and owns the only scrollbar. */
+.repo-embargo-container-split .repo-embargo-list-col > .embargo-list {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* Detail pane takes what the list leaves and scrolls on its own. */
+.repo-embargo-container-split > .repo-embargo-body > .repo-embargo-detail-col {
+  flex: 1 1 0;
+  min-width: 0;
+  /* col-md-8 would otherwise cap the pane at 66.67% once the list is dragged
+     narrower than a third of the row. */
+  max-width: none;
+  height: auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* Drag handle between the two panes: a thin grab strip whose centred ::before
+   line is the visible divider, turning blue while hovered/focused/dragged.
+   Same treatment as .repo-publ-split-resizer and .repo-review-resizer. */
+.repo-embargo-container-split > .repo-embargo-body > .repo-embargo-resizer {
+  flex: 0 0 7px;
+  width: 7px;
+  align-self: stretch;
+  position: relative;
+  padding: 0;
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+
+  &::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 1px;
+    transform: translateX(-50%);
+    background: #e6ebef;
+    transition: background 0.15s ease, width 0.15s ease;
+  }
+
+  &:hover::before,
+  &:focus::before,
+  &:active::before {
+    width: 3px;
+    background: $chemstrap-blue-dark;
+  }
+
+  &:focus {
+    outline: none;
+  }
+}
+
+/* Below Bootstrap's md breakpoint the columns stack, so a fixed-height
+   container would only clip them: fall back to one scrolling page and hand the
+   outer content area its scrollbar back. */
+@media (max-width: 767.98px) {
+  .repo-embargo-container-split {
+    display: block;
+    height: auto;
+    overflow: visible;
+  }
+
+  .repo-embargo-container-split > .repo-embargo-body {
+    flex-wrap: wrap;
+  }
+
+  /* Nothing to drag once the panes stack. The list keeps the width the drag
+     wrote inline, so this is the one place that has to out-rank it. */
+  .repo-embargo-container-split > .repo-embargo-body > .repo-embargo-resizer {
+    display: none;
+  }
+
+  .repo-embargo-container-split .repo-embargo-list-col,
+  .repo-embargo-container-split > .repo-embargo-body > .repo-embargo-detail-col {
+    flex: 0 0 100% !important;
+    width: 100% !important;
+  }
+
+  .home-content-with-fixed-header.has-split-view:has(.repo-embargo-container-split) {
+    overflow-y: auto;
+  }
 }
 
 @media only screen and (max-width: 1500px) {
@@ -317,8 +882,8 @@
     overflow: visible;
   }
 
-  /* Media query adjustments for split container */
-  .home-content-with-fixed-header.sysinfo-closed .repo-publ-container-split {
+  /* Media query adjustments for the fixed-height container */
+  .home-content-with-fixed-header.sysinfo-closed .repo-publ-container-fixed {
     height: calc(100vh - 100px);
   }
 

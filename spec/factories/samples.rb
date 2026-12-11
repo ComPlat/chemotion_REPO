@@ -42,7 +42,7 @@ FactoryBot.define do
     factory :sample_with_valid_inventory_label do
       callback(:before_create) do |sample|
         inventory = FactoryBot.create(:inventory)
-        inventory['name'] = 'Bräse Group Camp North'
+        inventory['name'] = 'Example Group Camp North'
         inventory['prefix'] = 'BGCN'
         inventory['counter'] = 1
         creator = FactoryBot.create(:user)

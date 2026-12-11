@@ -214,21 +214,23 @@ const cleaningNMRiumData = (nmriumData) => {
   if (!Array.isArray(spectra)) return cleanedNMRiumData;
 
   delete root.actionType;
+  // nmrium-core rebuilds a spectrum only from the document-level `data.source`, which it opens
+  // as a FileCollection. A per-spectrum `source`/`sourceSelector` is never fetched on its own,
+  // so without a global source the reader takes its source-less branch and dereferences `data`
+  // and `info` directly -- stripping them there crashes it in xIsEquallySpaced.
   const hasGlobalSource = !!root.source;
 
   const newSpectra = spectra.map((spc) => {
     const tmpSpc = { ...spc };
-    const hasLocalSource = !!(spc && (spc.source || spc.sourceSelector));
-    const hasSource = hasLocalSource || hasGlobalSource;
     // Check if the spectrum is a 2D spectrum
-    const isSourceOnly2D = hasSource && (
+    const isSourceOnly2D = hasGlobalSource && (
       tmpSpc?.info?.dimension === 2
       || tmpSpc?.originalInfo?.dimension === 2
       || tmpSpc?.meta?.dimension === 2
     );
 
     delete tmpSpc.originalData;
-    if (hasSource) {
+    if (hasGlobalSource) {
       delete tmpSpc.data;
     }
 

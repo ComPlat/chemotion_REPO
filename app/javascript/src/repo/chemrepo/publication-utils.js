@@ -99,3 +99,10 @@ export const getDoiVer = (doi) => {
   const value = (doi || '').match(/\/V(\d+)/i);
   return value ? value[1] : '';
 };
+
+// Shallow-clone an element while keeping its class prototype. Object-spread
+// turns a Sample/Reaction instance into a plain object, which silently strips
+// every model method - the detail page renders the very same object and blows
+// up on the first method call.
+export const cloneElement = (element) =>
+  Object.assign(Object.create(Object.getPrototypeOf(element)), element);

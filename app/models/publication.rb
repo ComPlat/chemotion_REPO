@@ -31,20 +31,15 @@
 #  index_publications_on_published_at     (published_at)
 #  publications_element_idx               (element_type,element_id,deleted_at)
 #
+require 'erubi'
+
 class Publication < ActiveRecord::Base
-  class Net::FTP
-    def puttextcontent(content, remotefile, &block)
-      f = StringIO.new(content)
-      begin
-        storlines('STOR ' + remotefile, f, &block)
-      ensure
-        f.close
-      end
-    end
-  end
+  # Net::FTP#puttextcontent lives in config/initializers/net_ftp.rb — defining
+  # it here shadowed the stdlib class instead of reopening it.
 
   acts_as_paranoid
   include MetadataJsonld
+  include JsonLdFile
   include EmbargoCol
   include DataCitePublisher
   include DataCiteFundingReferences
@@ -52,7 +47,9 @@ class Publication < ActiveRecord::Base
   belongs_to :element, polymorphic: true
   belongs_to :original_element, polymorphic: true, optional: true
   belongs_to :doi
-  belongs_to :concept, optional: true if ENV['REPO_VERSIONING'] == 'true'
+  # Always defined: whether a publication is versioned is decided at runtime (#concept_versioned?),
+  # and with versioning off no publication has a concept_id.
+  belongs_to :concept, optional: true
 
   STATE_START = 'start'
 
@@ -82,8 +79,75 @@ class Publication < ActiveRecord::Base
   STATE_REVERT = 'revert'
   STATE_RETRACTED = 'retracted'
 
-  # Callback to automatically upload to NMRXiv when publication is completed
+  # Publications with a registered DOI to offer: all but scheme-only reactions and what is under them.
+  scope :not_scheme_only, -> { where("COALESCE(publications.taggable_data->>'scheme_only', 'false') <> 'true'") }
+
+  # The licences a submitter can choose; rights_data maps each to its DataCite rights.
+  LICENSES = ['CC BY-SA', 'CC BY', 'CC0', 'No License'].freeze
+  # From the most open licence to the most restrictive.
+  LICENSES_BY_RESTRICTION = ['CC0', 'CC BY', 'CC BY-SA', 'No License'].freeze
+
+  # A submission without a licence has the default CC BY-SA (see rights_data).
+  def self.effective_license(license)
+    license.presence || 'CC BY-SA'
+  end
+
+  # An embargo bundle states the most restrictive licence of its submissions, so its DOI never
+  # grants more than one of them allows. A licence that is not offered counts as 'No License'.
+  # nil for no submissions.
+  def self.most_restrictive_license(licenses)
+    licenses.map { |l| effective_license(l) }
+            .max_by { |l| LICENSES_BY_RESTRICTION.index(l) || LICENSES_BY_RESTRICTION.size }
+            &.then { |l| LICENSES_BY_RESTRICTION.include?(l) ? l : 'No License' }
+  end
+
+  # Callback to automatically upload to nmrXiv when publication is completed
   # after_update :trigger_nmrxiv_upload, if: :state_changed_to_completed?
+
+  # Whatever serializes a publication (an entity exposing it, to_json in an
+  # API response) leaves the curation data out of the review blob, unless the
+  # caller names a reviewer: serializable_hash(review_for: user_id).
+  # serializable_hash(without_review: true) leaves the whole blob out (see #seen_by).
+  def serializable_hash(options = nil)
+    hash = super
+    return hash unless hash['review'].is_a?(Hash)
+
+    hash['review'] = if options&.dig(:without_review)
+                       {}
+                     else
+                       Repo::Curation.strip(hash['review'], options&.dig(:review_for))
+                     end
+    hash
+  end
+
+  # The review - its history, and the older reviewComments, comments and feedback keys - holds
+  # what the reviewers, the submitters and the group leaders the submitter named wrote to each
+  # other, so it is for them alone: a reviewer, or, as the root publication (the submission)
+  # records them, one of its submitters (#submitted_by?) or a group leader in review['reviewers'].
+  # Nobody else gets it, logged in or not: not the anonymous account a submitter generates for an
+  # embargo bundle, a collaborator the element is shared with, an embargo viewer, or a reader of
+  # the published page.
+  def review_visible_to?(user)
+    return false if user.nil?
+    return true if User.reviewer_ids.include?(user.id)
+
+    submission = root
+    submission.submitted_by?(user) || Array(submission.review&.dig('reviewers')).include?(user.id)
+  end
+
+  # The publication as an API response hands it to `user`: without its review blob unless that
+  # is for them (#review_visible_to?).
+  def seen_by(user)
+    review_visible_to?(user) ? self : serializable_hash(without_review: true)
+  end
+
+  # Whether `user` submitted this publication: as its publisher, or as a co-submitter
+  # named in its review.
+  def submitted_by?(user)
+    return false if user.nil?
+
+    published_by == user.id || Array(review&.dig('submitters')).include?(user.id)
+  end
 
   def embargoed?(root_publication = root)
     pe_col = User.with_deleted.find(root_publication.published_by).publication_embargo_collection
@@ -359,7 +423,8 @@ class Publication < ActiveRecord::Base
         },
         analyses_dois: {}
       }
-      children.each do |a|
+      # ordered: the document is compared with the stored one, and must not change by itself
+      children.order(:id).each do |a|
         d = a.doi
         dois[:analyses_dois][a.element_id.to_s] = {
           DOI: d.full_doi,
@@ -378,7 +443,7 @@ class Publication < ActiveRecord::Base
         },
         analyses_dois: {}
       }
-      children.where(element_type: 'Container').each do |a|
+      children.where(element_type: 'Container').order(:id).each do |a|
         d = a.doi
         dois[:analyses_dois][a.element_id.to_s] = {
           DOI: d.full_doi,
@@ -388,7 +453,7 @@ class Publication < ActiveRecord::Base
         }
       end
       dois['samples'] = {}
-      children.where(element_type: 'Sample').each do |new_sample|
+      children.where(element_type: 'Sample').order(:id).each do |new_sample|
         d = new_sample.doi
         if d
         dois['samples'][new_sample.element_id.to_s] = {
@@ -426,23 +491,44 @@ class Publication < ActiveRecord::Base
     taggable_data && taggable_data['scheme_only'] == true ? true : false
   end
 
+  # The DOI to show for this publication: none for a scheme-only one (its reaction and
+  # anything under it), whose reserved DOI is never registered (see #datacite_enabled?).
+  def public_doi
+    doi unless scheme_only
+  end
+
+  # The publication as the API hands it to `viewer` (see #seen_by): a scheme-only one also
+  # without its reserved DOI, which its stored DataCite XML names too. Built from its attributes,
+  # that one leaves the curation data out itself, as #serializable_hash does.
+  def public_record(viewer: nil)
+    return seen_by(viewer) unless scheme_only
+
+    record = attributes.except('metadata_xml', 'oai_metadata_xml').merge('taggable_data' => public_taggable_data)
+    record.merge('review' => review_visible_to?(viewer) ? Repo::Curation.strip(record['review'], viewer.id) : {})
+  end
+
+  def public_taggable_data
+    scheme_only ? (taggable_data || {}).except('doi') : taggable_data
+  end
+
   def rights_data
     rights = {
       schemeURI: 'https://spdx.org/licenses/',
       rightsIdentifierScheme: 'SPDX',
       rightsIdentifier: 'CC-BY-SA-4.0',
-      rightsURI: 'http://creativecommons.org/licenses/by-sa/4.0/',
+      rightsURI: 'https://creativecommons.org/licenses/by-sa/4.0/',
       rightsName: 'Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)'
     }
-    if taggable_data && taggable_data['license'].present?
-      case taggable_data['license']
+    license = license_tag
+    if license.present?
+      case license
       when 'CC BY'
         rights[:rightsIdentifier] = 'CC-BY-4.0'
-        rights[:rightsURI] = 'http://creativecommons.org/licenses/by/4.0/'
+        rights[:rightsURI] = 'https://creativecommons.org/licenses/by/4.0/'
         rights[:rightsName] = 'Attribution 4.0 International (CC BY 4.0)'
       when 'CC0'
         rights[:rightsIdentifier] = 'CC0-1.0'
-        rights[:rightsURI] = 'http://creativecommons.org/publicdomain/zero/1.0/'
+        rights[:rightsURI] = 'https://creativecommons.org/publicdomain/zero/1.0/'
         rights[:rightsName] = 'CC0 1.0 Universal'
       when 'No License'
         rights[:rightsIdentifier] = ''
@@ -453,6 +539,13 @@ class Publication < ActiveRecord::Base
       end
     end
     rights
+  end
+
+  # An embargo bundle has no licence of its own, only its elements have one,
+  # so it must not claim the repository default.
+  def license_tag
+    license = taggable_data&.dig('license')
+    license.blank? && element_type == 'Collection' ? 'No License' : license
   end
 
   def datacite_metadata_xml(for_concept: false)
@@ -473,10 +566,10 @@ class Publication < ActiveRecord::Base
 
     fundings = []
     if %w[Sample Reaction Collection].include?(element_type)
-      fundings = element.fundings&.order(:created_at)&.to_a || []
+      fundings = element.fundings&.order(:created_at, :id)&.to_a || []
       if %w[Sample Reaction].include?(element_type)
         embargo = Repo::FetchHandler.publication_collection_by_element(element_type, element_id)
-        embargo_fundings = embargo&.fundings&.order(:created_at)&.to_a || []
+        embargo_fundings = embargo&.fundings&.order(:created_at, :id)&.to_a || []
         fundings = embargo_fundings + fundings
       end
     end
@@ -484,9 +577,12 @@ class Publication < ActiveRecord::Base
       fundings = fundings.map { |f| f.metadata.transform_keys(&:to_sym) }
     end
 
-    if ENV['REPO_VERSIONING'] == 'true' && element_type != 'Collection'
+    if concept_versioned?
       if for_concept
-        versions = Publication.where(concept: self.concept)
+        versions = Publication.where(concept: self.concept).order(:id)
+        # DataCite takes the DOI to update from <identifier>: without this the
+        # concept document overwrote the version's own metadata.
+        concept_doi = self.concept.doi.full_doi
       else
         concept = self.concept
 
@@ -508,6 +604,7 @@ class Publication < ActiveRecord::Base
         dois: doi_bag,
         parent_element: parent_element.presence,
         concept: concept,
+        concept_doi: concept_doi,
         versions: versions,
         previous_version: previous_version,
         new_version: new_version, ## previous_version_doi: previous_version_doi,
@@ -533,6 +630,7 @@ class Publication < ActiveRecord::Base
     metadata_obj[:fundings] = fundings if fundings.present?
     metadata_obj.extend(DataCitePublisher)
     metadata_obj.extend(DataCiteFundingReferences)
+    metadata_obj.extend(DataCiteResourceDetails)
     erb_file = if element_type == 'Container'
                  "app/publish/datacite_metadata_#{parent_element.class.name.downcase}_#{element_type.downcase}.html.erb"
                else
@@ -545,10 +643,14 @@ class Publication < ActiveRecord::Base
     template_path = File.join(Rails.root, erb_file)
     begin
       template_content = File.read(template_path)
-      metadata_file = ERB.new(template_content)
+      # Escaping engine: DataCite rejects the whole document with a 422 when user
+      # text (affiliation, funder name, NMR description, literature URL) carries a
+      # raw &, < or >. <%= %> is escaped here; the few tags that emit markup of
+      # their own use <%== %>.
+      template_src = Erubi::Engine.new(template_content, escape: true, trim: false).src
 
       # Return processed template
-      result = metadata_file.result(metadata_obj.instance_eval { binding })
+      result = eval(template_src, metadata_obj.instance_eval { binding }, template_path) # rubocop:disable Security/Eval
       Rails.logger.debug("Finished datacite_metadata_xml method")
       result
     rescue SyntaxError => e
@@ -565,26 +667,52 @@ class Publication < ActiveRecord::Base
     end
   end
 
+  # Samples, reactions and analyses carry a concept DOI that spans their
+  # versions; collections (embargo bundles) are not versioned and have none.
+  # Neither has a publication made before versioning was turned on, until
+  # publications:init_concept gives it one: it is published without a concept
+  # rather than failing on it.
+  def concept_versioned?
+    ENV['REPO_VERSIONING'] == 'true' && concept.present?
+  end
+
+  # A scheme-only publication is never registered, so it keeps no DataCite record: the stored
+  # one would name its reserved DOI, and oai_metadata_xml is what the OAI-PMH feed serves.
+  def stored_metadata_xml(for_concept: false)
+    datacite_metadata_xml(for_concept: for_concept) unless scheme_only
+  end
+
   def persit_datacite_metadata_xml!
-    mt = datacite_metadata_xml
-    cmt = datacite_metadata_xml(for_concept: true)
+    mt = stored_metadata_xml
     self.update!(metadata_xml: mt, oai_metadata_xml: mt)
-    concept.update!(metadata_xml: cmt) if ENV['REPO_VERSIONING'] == 'true'
+    concept.update!(metadata_xml: stored_metadata_xml(for_concept: true)) if concept_versioned?
+    store_json_ld! if state == STATE_COMPLETED
     mt
   end
 
   def persit_oai_metadata_xml!
-    mt = datacite_metadata_xml
+    mt = stored_metadata_xml
     self.update_columns(oai_metadata_xml: mt)
     mt
   end
 
   def transition_from_start_to_metadata_uploading!
     return unless valid_transition(STATE_DC_METADATA_UPLOADING)
-    mt = datacite_metadata_xml
-    cmt = datacite_metadata_xml(for_concept: true)
+    mt = stored_metadata_xml
     self.update!(metadata_xml: mt, oai_metadata_xml: mt, state: STATE_DC_METADATA_UPLOADING)
-    concept.update!(metadata_xml: cmt) if ENV['REPO_VERSIONING'] == 'true'
+    concept.update!(metadata_xml: stored_metadata_xml(for_concept: true)) if concept_versioned?
+  end
+
+  # Net::HTTPResponse#inspect shows only the status line, so a DataCite 422 used
+  # to reach Sentry with no hint of which field the schema rejected. The reason
+  # is in the body.
+  def datacite_response_info(resp)
+    body = resp.body.to_s.strip
+    return resp.inspect if body.empty?
+
+    "#{resp.inspect} body: #{body.truncate(1000)}"
+  rescue StandardError
+    resp.inspect
   end
 
   def transition_from_metadata_uploading_to_uploaded!
@@ -593,10 +721,10 @@ class Publication < ActiveRecord::Base
     mds = Repo::Datacite::Mds.new
 
     # register the doi
-    if (ENV['DATACITE_MODE'] == 'test' || ENV['PUBLISH_MODE'] == 'production') && scheme_only == false
+    if datacite_enabled?
       resp = mds.upload_metadata(metadata_xml)
       success = resp.is_a?(Net::HTTPSuccess)
-      message = "#{resp.inspect}: metadata upload#{"ing fail" if !success}ed"
+      message = "#{datacite_response_info(resp)}: metadata upload#{"ing fail" if !success}ed"
     else
       success = true
       message = "metadata not uploaded in mode #{ENV['PUBLISH_MODE']}"
@@ -604,12 +732,12 @@ class Publication < ActiveRecord::Base
     logger([message, metadata])
     raise "#{message}" unless success
 
-    if ENV['REPO_VERSIONING'] == 'true'
+    if concept_versioned?
       # register the concept doi
-      if (ENV['DATACITE_MODE'] == 'test' || ENV['PUBLISH_MODE'] == 'production') && scheme_only == false
+      if datacite_enabled?
         resp = mds.upload_metadata(concept.metadata_xml)
         success = resp.is_a?(Net::HTTPSuccess)
-        message = "#{resp.inspect}: concept metadata upload#{"ing fail" if !success}ed"
+        message = "#{datacite_response_info(resp)}: concept metadata upload#{"ing fail" if !success}ed"
       else
         success = true
         message = "concept metadata not uploaded in mode #{ENV['PUBLISH_MODE']}"
@@ -626,6 +754,18 @@ class Publication < ActiveRecord::Base
     self.update!(state: STATE_DC_DOI_REGISTERING)
   end
 
+  # DataCite is only called in test mode or production, and never for a
+  # scheme-only reaction, which is not registered at all.
+  def datacite_enabled?
+    (ENV['DATACITE_MODE'] == 'test' || ENV['PUBLISH_MODE'] == 'production') && scheme_only == false
+  end
+
+  # A minted DOI is DataCite's to keep: the flag is what #doi_registered?, the DOI
+  # resync and publications:mint_concept_dois go by.
+  def mark_minted(minted_doi)
+    minted_doi.update!(minted: true, minted_at: Time.current)
+  end
+
   def transition_from_doi_registering_to_registered!
     return unless valid_transition(STATE_DC_DOI_REGISTERED)
     mds = Repo::Datacite::Mds.new
@@ -634,10 +774,10 @@ class Publication < ActiveRecord::Base
     suffix = doi.suffix
     short_doi = "#{mds.doi_prefix}/#{suffix}"
     url = "https://#{mds.doi_domain}/inchikey/#{suffix}"
-    if (ENV['DATACITE_MODE'] == 'test' || ENV['PUBLISH_MODE'] == 'production') && scheme_only == false
+    if datacite_enabled?
       resp = mds.mint(short_doi, url)
       success = resp.is_a?(Net::HTTPSuccess)
-      message = "#{resp.inspect}: DOI mint#{'ing fail' unless success}ed"
+      message = "#{datacite_response_info(resp)}: DOI mint#{'ing fail' unless success}ed"
     else
       success = true
       message = "DOI not minted in mode #{ENV['PUBLISH_MODE']}"
@@ -645,34 +785,38 @@ class Publication < ActiveRecord::Base
     logger([message, "doi: #{short_doi}", "url: #{url}"])
     raise "#{message}:\n #{short_doi} <-> #{url}" unless success
 
+    mark_minted(doi) if datacite_enabled?
 
-    if ENV['REPO_VERSIONING'] == 'true'
+    if concept_versioned?
       # mint the concept doi
       concept_suffix = concept.doi.suffix
       concept_short_doi = "#{mds.doi_prefix}/#{concept_suffix}"
       concept_url = "https://#{mds.doi_domain}/inchikey/#{concept_suffix}"
-      if (ENV['DATACITE_MODE'] == 'test' || ENV['PUBLISH_MODE'] == 'production') && scheme_only == false
+      if datacite_enabled?
         resp = mds.mint(concept_short_doi, concept_url)
         success = resp.is_a?(Net::HTTPSuccess)
-        message = "#{resp.inspect}: concept DOI mint#{'ing fail' unless success}ed"
+        message = "#{datacite_response_info(resp)}: concept DOI mint#{'ing fail' unless success}ed"
       else
         success = true
         message = "concept DOI not minted in mode #{ENV['PUBLISH_MODE']}"
       end
       logger([message, "doi: #{concept_short_doi}", "url: #{concept_url}"])
       raise "#{message}:\n #{concept_short_doi} <-> #{concept_url}" unless success
+
+      mark_minted(concept.doi) if datacite_enabled?
     end
 
 
     doi_date = DateTime.now
+    # A scheme-only publication is not registered, so its reserved DOI is not recorded as its DOI.
+    doi_entry = scheme_only ? {} : { doi: short_doi }
     case element_type
     when 'Sample'
       chem_first = element.pubchem_cid.blank?
       tag_data = {
         doi_reg_at: doi_date,
         sample_version: doi.molecule_count,
-        doi: short_doi
-      }
+      }.merge(doi_entry)
       tag_data[:chem_first] = doi_date if chem_first
       element.update_publication_tag(tag_data)
     when 'Container'
@@ -682,8 +826,7 @@ class Publication < ActiveRecord::Base
       tag_data = parent.element.publication_tag.merge({
                                                         published_at: doi_date,
                                                         dataset_version: doi.analysis_count,
-        analysis_doi: short_doi
-                                                      })
+                                                      }).merge(scheme_only ? {} : { analysis_doi: short_doi })
       et.update!(
         taggable_data: (et.taggable_data || {}).merge(publication: tag_data)
       )
@@ -691,8 +834,7 @@ class Publication < ActiveRecord::Base
       tag_data = {
         doi_reg_at: doi_date,
         reaction_version: doi.molecule_count,
-        doi: short_doi
-      }
+      }.merge(doi_entry)
       element.update_publication_tag(tag_data)
     when 'Collection'
       tag_data = {
@@ -703,7 +845,43 @@ class Publication < ActiveRecord::Base
 
     pd = taggable_data.merge(tag_data)
     self.update!(state: STATE_DC_DOI_REGISTERED,taggable_data: taggable_data.merge(pd))
-    self.concept.update_tag if ENV['REPO_VERSIONING'] == 'true'
+    concept.update_tag if concept_versioned?
+    refresh_previous_version_metadata if concept_versioned?
+  end
+
+  # Regenerates the stored DataCite metadata and, where DataCite is called, uploads it first, so
+  # what is stored keeps matching what DataCite holds. Returns the new record, or nil when it did
+  # not change.
+  def refresh_registered_metadata!
+    xml = stored_metadata_xml
+    return if xml == metadata_xml
+
+    if datacite_enabled?
+      resp = Repo::Datacite::Mds.new.upload_metadata(xml)
+      raise "DataCite metadata upload failed: #{datacite_response_info(resp)}" unless resp.is_a?(Net::HTTPSuccess)
+    end
+    update_columns(metadata_xml: xml, oai_metadata_xml: xml) # rubocop:disable Rails/SkipsModelValidations
+    store_json_ld!
+    xml
+  end
+
+  # The published publication of the version this one replaces. Only samples and reactions record
+  # their successor (tag 'new_version'), so only theirs can point forward to it.
+  def previous_version_publication
+    return unless %w[Sample Reaction].include?(element_type)
+
+    data = element&.tag&.taggable_data || {}
+    previous_id = data.dig('previous_version', 'id')
+    previous_id && Publication.find_by(element_type: element_type, element_id: previous_id, state: STATE_COMPLETED)
+  end
+
+  # Once this version's DOI exists, the previous version's record can say it was succeeded
+  # (IsPreviousVersionOf). A failure here must not hold up this publication; it is logged, and
+  # publications:refresh_version_metadata catches it up.
+  def refresh_previous_version_metadata
+    previous_version_publication&.refresh_registered_metadata!
+  rescue StandardError => e
+    logger(["previous version metadata not refreshed: #{e.message}"])
   end
 
   def transition_from_doi_registered_to_pubchem_registering!
@@ -732,7 +910,7 @@ class Publication < ActiveRecord::Base
       logger([message, mt, "Pubchem FTP upload #{production ? '' : 'NOT'} sent (mode: #{ENV['PUBLISH_MODE']})"])
     end
     self.update!(state: STATE_PUBCHEM_REGISTERED, taggable_data: taggable_data.merge(pd))
-    self.concept.update_tag if ENV['REPO_VERSIONING'] == 'true'
+    concept.update_tag if concept_versioned?
   end
 
   def transition_from_pubchem_registered_to_completing!
@@ -766,7 +944,9 @@ class Publication < ActiveRecord::Base
                                               .where("collections.label = 'Published Elements'")
                                               .pluck(:id)
 
-      if element_type == 'Reaction' && scheme_only
+      # A scheme-only reaction and the products published with it stay out of the
+      # public collection, so its samples never show up next to the registered ones.
+      if scheme_only
         published_collection_ids = my_published_collection_ids + [Collection.scheme_only_reactions_collection.id]
                                  else
         published_collection_ids = my_published_collection_ids + [Collection.public_collection_id]
@@ -811,7 +991,7 @@ class Publication < ActiveRecord::Base
     end
 
     self.update!(taggable_data: taggable_data.merge(pd))
-    self.concept.update_tag if ENV['REPO_VERSIONING'] == 'true'
+    concept.update_tag if concept_versioned?
     trigger_nmrxiv_upload
   end
 
@@ -827,8 +1007,14 @@ class Publication < ActiveRecord::Base
     when STATE_ACCEPTED
       valid = [STATE_ACCEPTED].include?(state)
 
+    # Re-entrant on purpose. A failed embargo run leaves its whole batch sitting here, and
+    # transition_from_start_to_metadata_uploading! is the step that regenerates metadata_xml.
+    # Without this, the retry skips regeneration and re-uploads the very document DataCite just
+    # rejected, so a deployed fix never reaches the batch that needs it. Repeating the step is
+    # safe: it only rewrites the XML columns, and nothing external has happened yet -- no
+    # metadata accepted by DataCite, no DOI minted.
     when STATE_DC_METADATA_UPLOADING
-      valid = [STATE_ACCEPTED].include?(state)
+      valid = [STATE_ACCEPTED, STATE_DC_METADATA_UPLOADING].include?(state)
 
     when STATE_DC_METADATA_UPLOADED
       valid = [STATE_DC_METADATA_UPLOADING].include?(state)
@@ -877,6 +1063,7 @@ class Publication < ActiveRecord::Base
       from literals l
       join literatures l2 on l.literature_id = l2.id
       where l.element_id = #{e_id} and l.element_type = '#{e_type}' and l.litype in ('citedOwn', 'citedRef', 'referTo')
+      order by l.id
     SQL
   end
 
@@ -884,7 +1071,9 @@ class Publication < ActiveRecord::Base
     com_config = Rails.configuration.compound_opendata
     return nil unless com_config.present? && xvial.present?
 
-    CompoundOpenData.where("x_data ->> 'xid' = ?", xvial)
+    CompoundOpenData.safe_fetch do
+      CompoundOpenData.where("x_data ->> 'xid' = ?", xvial).to_a
+    end
   end
 
   def cust_sample
@@ -1188,15 +1377,17 @@ class Publication < ActiveRecord::Base
     saved_change_to_state? && state == STATE_COMPLETED
   end
 
-  # Trigger NMRXiv upload job asynchronously
+  # Trigger nmrXiv upload job asynchronously
   def trigger_nmrxiv_upload
     return unless ancestry.present? && ancestry == '/'
+    # A scheme-only reaction publishes its scheme; its data stays in the repository.
+    return if scheme_only
     return unless ExternalServicesConfig.nmrxiv_enabled?
     return unless element_type == 'Reaction' || element_type == 'Sample'
 
     delay(run_at: 1.second.from_now).call_nmrxiv_service
   rescue => e
-    logger("Error queuing NMRXiv auto-upload job: #{e.message}")
+    logger("Error queuing nmrXiv auto-upload job: #{e.message}")
   end
 
   def call_nmrxiv_service

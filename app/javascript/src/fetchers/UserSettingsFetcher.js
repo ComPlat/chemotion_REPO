@@ -1,5 +1,23 @@
 import 'whatwg-fetch';
 
+// Rejects a failed affiliation change with the API's message, so the Affiliations editor can show it.
+// AffiliationAPI also answers some failures with a 2xx status and an { error } body.
+const affiliationChangeResult = (response) =>
+  response
+    .json()
+    .catch(() => null)
+    .then((json) => {
+      if (!response.ok || (json && json.error)) {
+        // HTTP/2 has no status text; the status keeps the message from being empty.
+        throw new Error(
+          (json && json.error) ||
+            response.statusText ||
+            `Request failed (${response.status})`,
+        );
+      }
+      return json;
+    });
+
 export default class UserSettingsFetcher {
   static getAutoCompleteSuggestions(type) {
     return fetch(
@@ -34,15 +52,11 @@ export default class UserSettingsFetcher {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(params),
-    }).then((response) => response.json())
-      .then((data) => data)
-      .catch((error) => {
-        console.log(error);
-      });
+    }).then(affiliationChangeResult);
   }
 
   static updateAffiliation(params) {
-    return fetch('/api/v1/affiliations/', {
+    return fetch(`/api/v1/affiliations/${params.id}`, {
       credentials: 'same-origin',
       method: 'PUT',
       headers: {
@@ -50,12 +64,7 @@ export default class UserSettingsFetcher {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(params),
-    })
-      .then((response) => response.json())
-      .then((json) => json)
-      .catch((errorMessage) => {
-        console.log(errorMessage);
-      });
+    }).then(affiliationChangeResult);
   }
 
 
@@ -136,6 +145,6 @@ export default class UserSettingsFetcher {
         Accept: 'application/json',
         'Content-Type': 'application/json',
       },
-    });
+    }).then(affiliationChangeResult);
   }
 }

@@ -1,15 +1,11 @@
 /* eslint-disable jsx-a11y/click-events-have-key-events */
 import React from 'react';
-import { Button, OverlayTrigger, Tooltip } from 'react-bootstrap';
+import { Alert, Button, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import { QRCode } from 'antd';
 import PropTypes from 'prop-types';
 import moment from 'moment';
-import { RepoCommentBtn } from 'repo-review-ui';
+import { RepoCommentBtn, RepoReviewTimeFormat } from 'repo-review-ui';
 import PublicActions from 'src/repo/actions/PublicActions';
-import RepoConst from 'src/repo/chemrepo/common/RepoConst';
-import StateLabel from 'src/repo/chemrepo/common/StateLabel';
-import SVGView from 'src/repo/chemrepo/SVGViewPan';
-import { getFormattedISODateTime } from 'src/repo/chemrepo/date-utils';
 import RdfBtn from 'src/repo/chemrepo/RdfBtn';
 import { ClipboardCopyBtn } from './clipboard';
 import { DownloadMetadataBtn, DownloadZipBtn } from './downloads';
@@ -152,46 +148,6 @@ ChecklistPanel.defaultProps = {
   isReviewer: false
 };
 
-const MoveEmbargoedBundle = (element, onMoveClick) => {
-  return (
-    <OverlayTrigger placement="bottom" overlay={<Tooltip id="moveEmbargo">Move to another embargoed bundle</Tooltip>}>
-      <Button size="sm" onClick={() => onMoveClick(element)}><i className="fa fa-exchange" aria-hidden="true" /></Button>
-    </OverlayTrigger>
-  );
-};
-
-const ElAspect = (e, onClick, user = null, isOwner, currentElement = null, onMoveClick) => {
-  if (!e) {
-    return '';
-  }
-  let listClass;
-  if (e.type === 'Reaction') {
-    listClass = (currentElement !== null && currentElement.reaction && currentElement.reaction.id === e.id) ? 'list_focus_on' : 'list_focus_off';
-  } else {
-    listClass = (currentElement !== null && currentElement.sample && currentElement.sample.id === e.id) ? 'list_focus_on' : 'list_focus_off';
-  }
-  const schemeOnly = (e && e.scheme_only === true) || false;
-  return (
-    <tr
-      key={e.id}
-      className={listClass}
-      onClick={() => onClick(e.type.toLowerCase(), e.id)}
-    >
-      <td style={{ position: 'relative' }} >
-        <span className="review_element_label">
-          <i className={`icon-${e.type.toLowerCase()}`} />{schemeOnly ? <SchemeWord /> : ''}&nbsp;{e.title}
-        </span>
-        &nbsp;By&nbsp;{e.published_by}&nbsp;at&nbsp;
-        {getFormattedISODateTime(e.submit_at)}&nbsp;{user?.type === RepoConst.U_TYPE.ANONYMOUS ? '' : StateLabel(e.state)}
-        &nbsp;{user !== null && !isOwner ? '' : MoveEmbargoedBundle(e, onMoveClick)}
-        <div>
-          <SVGView svg={e.svg} type={e.type} className="molecule-mid" />
-        </div>
-      </td>
-    </tr>
-  );
-};
-
 const ClosePanel = ({ element }) => (
   <div>
     <OverlayTrigger
@@ -203,8 +159,9 @@ const ClosePanel = ({ element }) => (
         size="xsm"
         className="float-end"
         onClick={() => PublicActions.close(element, true)}
+        aria-label="Close"
       >
-        <i className="fa fa-times" />
+        <i className="fa fa-times" aria-hidden="true" />
       </Button>
     </OverlayTrigger>
   </div>
@@ -213,6 +170,30 @@ const ClosePanel = ({ element }) => (
 ClosePanel.propTypes = {
   element: PropTypes.object.isRequired,
 };
+
+// The comment the latest curation run left on this field, shown like the
+// latest review comment: the newest 'curation' entry of the review history
+// (Repo::CurationHistory), which only reviewers get.
+function CurationComment({ field, history }) {
+  const entry = [...(history || [])].reverse().find((h) => h.type === 'curation');
+  const curation = entry?.comments?.[field];
+  if (!curation) return null;
+
+  return (
+    <Alert variant="info" style={{ marginBottom: 'unset' }}>
+      <strong>{`${curation.username} (${RepoReviewTimeFormat(curation.timestamp)})`}</strong>
+      <br />
+      <div className="preserve-whitespace">{curation.comment}</div>
+    </Alert>
+  );
+}
+
+CurationComment.propTypes = {
+  field: PropTypes.string.isRequired,
+  history: PropTypes.arrayOf(PropTypes.object), // eslint-disable-line react/forbid-prop-types
+};
+
+CurationComment.defaultProps = { history: [] };
 
 const CommentBtn = (props) => {
   const {
@@ -234,6 +215,7 @@ const CommentBtn = (props) => {
         orgInfo={orgInfo}
         onShow={() => onShow(true, field, orgInfo)}
       />&nbsp;
+      {review_info?.reviewer && <CurationComment field={field} history={review?.history} />}
     </span>
   );
 };
@@ -351,7 +333,6 @@ export {
   EditorTips,
   IconToMyDB,
   ChecklistPanel,
-  ElAspect,
   ClosePanel,
   CommentBtn,
   Doi,

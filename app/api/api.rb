@@ -116,8 +116,27 @@ class API < Grape::API
     end
   end
 
+  helpers PaginationGuardHelpers
+
   before do
+    enforce_public_page_cap!
     authenticate! unless public_request?
+  end
+
+  # Every element the user sees arrives through this API, so its responses are
+  # the ones that must not survive in the browser cache after logout. The
+  # ApplicationController filter cannot do this: Grape is not an
+  # ActionController. Public endpoints are exempt -- they serve no session data.
+  #
+  # finally, not after: Grape runs after filters only on the success path, so
+  # error!/rescue_from responses -- 401 included -- would go out uncached.
+  # Binary bodies are left alone; making every thumbnail re-download on each
+  # render costs more than it protects.
+  finally do
+    next if public_request?
+    next if header['Content-Type'].present? && header['Content-Type'].exclude?('json')
+
+    header 'Cache-Control', 'no-store'
   end
 
   # desc: whitelisted tables and columns for advanced_search

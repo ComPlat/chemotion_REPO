@@ -14,6 +14,12 @@ module Usecases
           return if annotation_svg_string == 'undefined'
 
           attachment = Attachment.find(attachment_id)
+          # Nothing to annotate without an :annotation derivative. This is nil on
+          # copies made during submission even when the original has one, and a
+          # bare .url below (and in create_annotated_flat_image) would raise
+          # NoMethodError, aborting the copy midway. Mirrors update_thumbnail's guard.
+          return if attachment.attachment(:annotation).blank?
+
           sanitized_svg_string = sanitize_svg_string(annotation_svg_string)
           save_svg_string_to_file_system(sanitized_svg_string, attachment)
           update_thumbnail(attachment, sanitized_svg_string)

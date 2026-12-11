@@ -2,6 +2,14 @@ import React from 'react';
 import { Carousel } from 'react-bootstrap';
 import SVG from 'react-inlinesvg';
 import PublicActions from 'src/repo/actions/PublicActions';
+import RepoLoadingActions from 'src/repo/actions/RepoLoadingActions';
+
+// The detail fetch takes a moment; without this the click looks like it did
+// nothing. Both display actions stop the loader in RepoLoadingStore.
+const openPublication = (action) => () => {
+  RepoLoadingActions.start();
+  action();
+};
 
 const timeInterval = (_date) => {
   let date = _date;
@@ -70,14 +78,14 @@ const RepoCardLatestPublish = ({ lastPublished }) => {
         {sample && renderPublishedItem({
           key: 'sample',
           svgPath: sampleSvgPath,
-          onClick: () => PublicActions.displayMolecule(sample.molecule.id),
+          onClick: openPublication(() => PublicActions.displayMolecule(sample.molecule.id)),
           tag: sample.tag || {},
           contributor: sample.contributor,
         })}
         {reaction && renderPublishedItem({
           key: 'reaction',
           svgPath: reactionSvgPath,
-          onClick: () => PublicActions.displayReaction(reaction.id),
+          onClick: openPublication(() => PublicActions.displayReaction(reaction.id)),
           tag: reaction.tag || {},
           contributor: reaction.contributor,
         })}

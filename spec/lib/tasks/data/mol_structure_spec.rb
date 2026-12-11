@@ -3,32 +3,32 @@
 require 'rails_helper'
 require 'rake'
 
-# rubocop:disable RSpec/BeforeAfterAll
+# rake_require and load_tasks each keep their own record of what they loaded -
+# the former stores the relative "data/mol_structure.rake" in $", the latter
+# loads by absolute path and records nothing. Neither sees the other, so a suite
+# that reaches both (publication_inventory_cleanup_spec calls load_tasks) defines
+# this task twice, and rake appends rather than replaces: one invoke then runs
+# the body twice. Load the whole set once, the way the other task specs do.
+Rails.application.load_tasks unless Rake::Task.task_defined?('data:molfile:fix')
+
 # rubocop:disable RSpec/DescribeClass
 describe 'data:molfile:fix' do
-  before(:all) do
-    Rake.application.rake_require('data/mol_structure') # path relative to lib/tasks (omit .rake)
-    Rake::Task.define_task(:environment) # if not loading full Rails env
-  end
+  let(:task) { Rake::Task['data:molfile:fix'] }
 
-  let(:task_name) { 'data:molfile:fix' }
-  let(:task) { Rake::Task[task_name] }
-
-  before do
-    task.reenable # so it can be invoked multiple times
-  end
+  before { task.reenable } # so it can be invoked by more than one example
 
   it 'runs without error' do
     expect { task.invoke }.not_to raise_error
   end
 
-  # You can mock MoleculesSeed if you want
-  it 'calls MoleculesSeed.process' do
+  it 'calls MoleculeStructureCuration#process' do
     instance = instance_double(MoleculeStructureCuration, process: nil)
     allow(MoleculeStructureCuration).to receive(:new).and_return(instance)
+
     task.invoke
-    expect(instance).to have_received(:process)
+
+    # Exactly once: a second call means the task got defined twice again.
+    expect(instance).to have_received(:process).once
   end
 end
-# rubocop:enable RSpec/BeforeAfterAll
 # rubocop:enable RSpec/DescribeClass

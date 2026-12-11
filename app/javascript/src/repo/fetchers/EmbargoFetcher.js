@@ -1,8 +1,10 @@
 import 'whatwg-fetch';
 
 export default class EmbargoFetcher {
-  static fetchEmbargoElements(id) {
-    const api = `/api/v1/public/col_list.json?collection_id=${id}`;
+  static fetchEmbargoElements(id, page = 1, perPage = 10, state = 'All') {
+    const stateParam = state && state !== 'All' ? `&state=${encodeURIComponent(state)}` : '';
+    const api =
+      `/api/v1/public/col_list.json?collection_id=${id}&page=${page}&per_page=${perPage}${stateParam}`;
     return fetch(api, { credentials: 'same-origin' })
       .then(response => {
         if (!response.ok) throw new Error(response.statusText);
@@ -64,7 +66,9 @@ export default class EmbargoFetcher {
         Accept: 'application/json',
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ collection_id: id, new_embargo: newEmbargo.value, element })
+      body: JSON.stringify({
+        collection_id: id, new_embargo: newEmbargo.value, element,
+      })
     }).then(response => response.json())
       .catch((errorMessage) => { console.log(errorMessage); });
   }
@@ -106,11 +110,91 @@ export default class EmbargoFetcher {
       .then(json => {
         if (json.error) {
           console.log('json', json);
-          alert('Error releasing embargo. Please contact system administrator (chemotion-repository@lists.kit.edu).');
+          alert(`Error releasing embargo: ${json.error} Please contact system administrator (chemotion-repository@lists.kit.edu).`);
         }
         return json;
       })
       .catch((errorMessage) => { console.log(errorMessage); });
+  }
+
+  // Takes back a release that waits for the nightly run; answers { message } or { error }.
+  static cancelEmbargoRelease(id) {
+    const api = '/api/v1/repository/embargo/cancel_release';
+    return fetch(api, {
+      credentials: 'same-origin',
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ collection_id: id })
+    })
+      .then(response => response.json())
+      .catch((errorMessage) => { console.log(errorMessage); });
+  }
+
+  // One author list, the contributor's affiliations, or both, for every submission of a bundle.
+  // Leave either out (undefined) to keep it as it is on each submission. The contributor id only
+  // says whose affiliations these are: a submission deposited by someone else keeps its own. Only
+  // ids travel: the server rebuilds the names, ORCIDs and affiliation labels from the user and
+  // affiliation rows.
+  static applyBundleAuthors(collectionId, { creators, contributor }) {
+    const api = '/api/v1/repository/embargo/authors';
+    return fetch(api, {
+      credentials: 'same-origin',
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        collection_id: collectionId,
+        creators,
+        contributor,
+      }),
+    }).then(response => response.json())
+      .catch((errorMessage) => {
+        console.error(errorMessage);
+        return {
+          error:
+            'The author list or contributor affiliations could not be applied.',
+        };
+      });
+  }
+
+  // The references of a bundle are the union of its submissions' ones: each comes back with the
+  // submissions citing it, next to the list of all submissions.
+  static fetchBundleReferences(collectionId) {
+    const api = `/api/v1/repository/embargo/references.json?collection_id=${collectionId}`;
+    return fetch(api, { credentials: 'same-origin' })
+      .then(response => response.json())
+      .catch((errorMessage) => {
+        console.error(errorMessage);
+        return { error: 'The references could not be loaded.' };
+      });
+  }
+
+  // Puts one reference -- an existing one by `id`, or a new one -- on every submission of a bundle
+  // under the citation type `ref.litype`. Answers with the updated list and what was written.
+  static applyBundleReference(collectionId, ref) {
+    const api = '/api/v1/repository/embargo/references';
+    return fetch(api, {
+      credentials: 'same-origin',
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ collection_id: collectionId, ref })
+    }).then(response => response.json())
+      .catch((errorMessage) => {
+        console.error(errorMessage);
+        return { error: 'The reference could not be applied.' };
+      });
+  }
+
+  static removeBundleReference(collectionId, literatureId) {
+    const params = new URLSearchParams({ collection_id: collectionId, literature_id: literatureId });
+    return fetch(`/api/v1/repository/embargo/references?${params}`, {
+      credentials: 'same-origin',
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+    }).then(response => response.json())
+      .catch((errorMessage) => {
+        console.error(errorMessage);
+        return { error: 'The reference could not be removed.' };
+      });
   }
 
   static generateEmbargoAccount(id) {

@@ -3,10 +3,14 @@ import PropTypes from 'prop-types';
 import { Button, Col, Row } from 'react-bootstrap';
 import { GenGridBase } from 'chem-generic-ui-viewer';
 import GenericBaseFetcher from 'src/fetchers/GenericBaseFetcher';
+import LabimotionDoiFetcher from 'src/fetchers/LabimotionDoiFetcher';
 import Utils from 'src/utilities/Functions';
 import RepoGenericHubDesc from 'src/repo/repoHome/RepoGenericHubDesc';
 import { capitalizeFirstLetter } from 'src/repo/chemrepo/format-utils';
 import RepoGenericTemplateModal from 'src/repo/repoHome/RepoGenericTemplateModal';
+import RepoGenericDoiModal from 'src/repo/repoHome/RepoGenericDoiModal';
+import RepoGenericTemplateFinder from 'src/repo/repoHome/RepoGenericTemplateFinder';
+import RepoGenericTemplateComment from 'src/repo/repoHome/RepoGenericTemplateComment';
 import ContactEmail from 'src/repo/chemrepo/core/ContactEmail';
 
 // Reusable styles
@@ -85,7 +89,16 @@ const MENU_ITEMS = [
     icon: 'fa-database',
     title: 'Generic Dataset Templates',
   },
+  {
+    id: 'finder',
+    label: 'Find a Template',
+    icon: 'fa-search',
+    title: 'Find a specific template by type, name and release version',
+  },
 ];
+
+// Menu ids whose right-hand content is the templates grid (vs. a custom page).
+const GRID_TYPES = ['element', 'segment', 'dataset'];
 
 const getCurrentDateTimeString = () => {
   const now = new Date();
@@ -101,7 +114,7 @@ const getCurrentDateTimeString = () => {
 
 const downloadFile = (data, filename) => {
   const href = `data:text/json;charset=utf-8,${encodeURIComponent(
-    JSON.stringify(data)
+    JSON.stringify(data, null, 2)
   )}`;
   Utils.downloadFile({
     contents: href,
@@ -138,8 +151,25 @@ const findRecordById = (data, id) => {
 // Helper to get record ID
 const getRecordId = nodeData => nodeData.identifier || nodeData.uuid;
 
+// Index released DOIs by their template's record id (identifier || uuid) so
+// they can be merged into the matching grid rows.
+const buildDoiMap = (releasedDois) => {
+  const map = {};
+  (releasedDois || []).forEach((d) => {
+    if (d && d.record_id != null) map[d.record_id.toString()] = d;
+  });
+  return map;
+};
+
+// Attaches the released DOI payload (if any) to each template row as `doiInfo`.
+const mergeDoiInfo = (data, doiMap) =>
+  data.map((item) => {
+    const key = getRecordId(item);
+    return { ...item, doiInfo: (key != null && doiMap[key.toString()]) || null };
+  });
+
 const TemplateRenderer = params => {
-  const { node, downloadName } = params;
+  const { node, downloadName, templateType } = params;
   const onShow = () => {
     node.setSelected(true, true);
     downloadFile(
@@ -155,8 +185,74 @@ const TemplateRenderer = params => {
       <Button onClick={onShow} title="Download Template" size="sm">
         <i className="fa fa-download" aria-hidden="true" />
       </Button>
+      &nbsp;
+      <RepoGenericTemplateComment
+        type={templateType}
+        identifier={getRecordId(node.data)?.toString()}
+        name={node.data.label}
+      />
     </span>
   );
+};
+
+// Renders the released DOI for a template (resolver link + a metadata modal),
+// or an em dash when the template has no released DOI.
+const DoiRenderer = params => {
+  const { node } = params;
+  const info = node.data?.doiInfo;
+  if (!info || !info.doi) {
+    return <span className="text-muted">—</span>;
+  }
+
+  // Buttons render first and never shrink so they stay visible; the DOI link
+  // truncates with an ellipsis (full value in its tooltip) when the cell is
+  // too narrow. Otherwise ag-grid clips the cell and hides the buttons.
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', minWidth: 0 }}>
+      <RepoGenericDoiModal info={info} name={node.data.label} />
+      <Button
+        onClick={e => copyToClipboardWithFeedback(info.doi, e, 'DOI copied!')}
+        title="Copy DOI"
+        size="sm"
+        style={{ flex: '0 0 auto' }}
+      >
+        <i className="fa fa-clipboard" aria-hidden="true" />
+      </Button>
+      <a
+        href={info.doi_url}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={`Resolve DOI: ${info.doi}`}
+        style={{
+          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0,
+        }}
+      >
+        <i className="fa fa-external-link" aria-hidden="true" />
+        &nbsp;{info.doi}
+      </a>
+    </div>
+  );
+};
+
+// Formats published author entries (camelCase keys, as stored by the DOI
+// publication editor) into display names.
+const formatAuthorNames = authors =>
+  (authors || [])
+    .map(a => `${a.givenName || a.given_name || ''} ${a.familyName || a.family_name || ''}`.trim())
+    .filter(Boolean);
+
+// Renders the published authors of a template's released DOI, or an em dash when
+// the template has no released DOI / no authors.
+const AuthorsRenderer = params => {
+  const { node } = params;
+  const info = node.data?.doiInfo;
+  const authors = info && info.publication ? formatAuthorNames(info.publication.authors) : [];
+  if (!authors.length) {
+    return <span className="text-muted">—</span>;
+  }
+
+  const text = authors.join(', ');
+  return <span title={text}>{text}</span>;
 };
 
 const LinkRenderer = params => {
@@ -218,6 +314,22 @@ const IconRenderer = params => {
 const COMMON_COLUMNS = {
   version: { headerName: 'Version', width: 80, minWidth: 80, field: 'version' },
   releasedAt: { headerName: 'Released at', field: 'released_at' },
+  doi: {
+    headerName: 'DOI',
+    field: 'doiInfo.doi',
+    minWidth: 320,
+    cellRenderer: DoiRenderer,
+    sortable: false,
+    filter: false,
+  },
+  authors: {
+    headerName: 'Authors',
+    field: 'doiInfo.publication.authors',
+    minWidth: 180,
+    cellRenderer: AuthorsRenderer,
+    sortable: false,
+    filter: false,
+  },
   uuid: { headerName: 'Id', field: 'uuid', hide: true },
   identifier: { headerName: 'Identifier', field: 'identifier', hide: true },
   link: menuSelected => ({
@@ -240,9 +352,12 @@ const COMMON_COLUMNS = {
   }),
   template: menuSelected => ({
     headerName: 'Template',
+    // Fits View Example + download + comment, so the comment button is not cut off.
+    minWidth: 210,
     cellRenderer: TemplateRenderer,
     cellRendererParams: {
       downloadName: `Generic ${capitalizeFirstLetter(menuSelected)} Template`,
+      templateType: menuSelected,
     },
     sortable: false,
     filter: false,
@@ -267,6 +382,8 @@ const createColumnDefs = menuSelected => ({
     { headerName: 'Description', field: 'desc' },
     COMMON_COLUMNS.version,
     COMMON_COLUMNS.releasedAt,
+    COMMON_COLUMNS.doi,
+    COMMON_COLUMNS.authors,
     COMMON_COLUMNS.uuid,
     COMMON_COLUMNS.identifier,
     COMMON_COLUMNS.template(menuSelected),
@@ -282,6 +399,8 @@ const createColumnDefs = menuSelected => ({
     },
     COMMON_COLUMNS.version,
     COMMON_COLUMNS.releasedAt,
+    COMMON_COLUMNS.doi,
+    COMMON_COLUMNS.authors,
     COMMON_COLUMNS.uuid,
     COMMON_COLUMNS.identifier,
     COMMON_COLUMNS.template(menuSelected),
@@ -300,6 +419,8 @@ const createColumnDefs = menuSelected => ({
     },
     COMMON_COLUMNS.version,
     COMMON_COLUMNS.releasedAt,
+    COMMON_COLUMNS.doi,
+    COMMON_COLUMNS.authors,
     COMMON_COLUMNS.uuid,
     COMMON_COLUMNS.identifier,
     COMMON_COLUMNS.template(menuSelected),
@@ -448,7 +569,8 @@ const RepoGenericHub = () => {
   // Shared function to fetch data by type
   const fetchDataByType = useCallback(
     (type, highlightId = null) => {
-      if (type === 'templates') {
+      // 'templates' (welcome) and 'finder' are custom pages, not grids.
+      if (!GRID_TYPES.includes(type)) {
         setState(prevState => ({
           ...prevState,
           menuSelected: type,
@@ -458,12 +580,16 @@ const RepoGenericHub = () => {
         return;
       }
 
-      GenericBaseFetcher.open(
-        `list?klass=${capitalizeFirstLetter(type)}Klass&with_props=true`,
-        'GET'
-      )
-        .then(result => {
-          const data = result?.list || [];
+      Promise.all([
+        GenericBaseFetcher.open(
+          `list?klass=${capitalizeFirstLetter(type)}Klass&with_props=true`,
+          'GET'
+        ),
+        // Released DOIs are a best-effort enrichment; never block the list on them.
+        LabimotionDoiFetcher.fetchReleasedDois(type).catch(() => []),
+      ])
+        .then(([result, releasedDois]) => {
+          const data = mergeDoiInfo(result?.list || [], buildDoiMap(releasedDois));
           setState(prevState => ({
             ...prevState,
             menuSelected: type,
@@ -495,7 +621,12 @@ const RepoGenericHub = () => {
     const id = urlParams.get('id');
     const shouldDownload = urlParams.get('download') === 'true';
 
-    if (type && ['element', 'segment', 'dataset'].includes(type)) {
+    if (type === 'finder') {
+      // Switch to the Finder tab WITHOUT rewriting the URL, so the deep-link
+      // params (kind/id/version) survive for RepoGenericTemplateFinder to read
+      // on mount. (fetchDataByType would normalise the URL to ?type=finder.)
+      setState(prevState => ({ ...prevState, menuSelected: 'finder', gridData: [] }));
+    } else if (type && GRID_TYPES.includes(type)) {
       fetchDataByType(type, id);
 
       // If download parameter is present, trigger download after data is loaded
@@ -554,6 +685,7 @@ const RepoGenericHub = () => {
                     size="sm"
                     onClick={toggleMenu}
                     style={styles.menuToggle}
+                    aria-label={menuCollapsed ? 'Expand menu' : 'Collapse menu'}
                   >
                     <i
                       className={`fa ${
@@ -594,7 +726,9 @@ const RepoGenericHub = () => {
               <div className="repo-generic-hub-desc">
                 {menuSelected === 'templates' && <RepoGenericHubDesc />}
 
-                {menuSelected !== 'templates' && menuSelected && (
+                {menuSelected === 'finder' && <RepoGenericTemplateFinder />}
+
+                {GRID_TYPES.includes(menuSelected) && (
                   <div style={{ width: '100%', overflow: 'hidden' }}>
                     <GridHeader menuSelected={menuSelected} />
                     <div style={styles.gridContainer}>

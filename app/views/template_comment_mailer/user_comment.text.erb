@@ -1,0 +1,10 @@
+<%= ENV['PUBLISH_MODE'] == 'staging' ? 'TESTING MODE' : '' %>
+Chemotion User [<%= @sender.name %>] (<%= @sender.email %>) has left a comment on a template:
+Type: <%= @type.capitalize %>
+Template: <%= @template.label %>
+<% if @version %>Version: <%= @version %>
+<% end %>Identifier: <%= @template.identifier || @template.uuid %>
+
+<%= @comment %>
+
+See it at: <%= @hub_url %>

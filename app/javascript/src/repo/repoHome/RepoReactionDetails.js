@@ -33,6 +33,7 @@ import PublicAnchor from 'src/repo/chemrepo/PublicAnchor';
 import PublicCommentModal from 'src/repo/chemrepo/PublicCommentModal';
 import PublicReactionTlc from 'src/repo/chemrepo/PublicReactionTlc';
 import PublicReactionProperties from 'src/repo/chemrepo/PublicReactionProperties';
+import RepoRegenerateThumbnailsBtn from 'src/repo/chemrepo/common/RepoRegenerateThumbnailsBtn';
 import UserCommentModal from 'src/repo/chemrepo/UserCommentModal';
 import RepoConst from 'src/repo/chemrepo/common/RepoConst';
 import Quill2Viewer from 'src/repo/others/Quill2Viewer';
@@ -49,7 +50,7 @@ import Reaction from 'src/models/Reaction';
 import RepoSegment from 'src/repo/repoHome/RepoSegment';
 import { getAuthorLabel } from 'src/repo/chemrepo/publication-utils';
 import PublicLabels from 'src/repo/chemrepo/PublicLabels';
-import NMRiumDisplayer from 'src/components/nmriumWrapper/NMRiumDisplayer';
+import RepoSpectraViewers from 'src/repo/chemrepo/common/RepoSpectraViewers';
 import NewVersionModal from 'src/repo/chemrepo/NewVersionModal';
 import VersionDropdown from 'src/repo/chemrepo/VersionDropdown';
 import AnalysisRenderer from 'src/repo/chemrepo/analysis/AnalysisRenderer';
@@ -157,6 +158,7 @@ export default class RepoReactionDetails extends Component {
     const {
       canComment: propsCanComment,
       review_info,
+      review,
       isPublished,
     } = this.props;
     const { currentUser } = UserStore.getState();
@@ -233,6 +235,7 @@ export default class RepoReactionDetails extends Component {
             showProp={showProp}
             bodyAttrs={bodyAttrs}
             onToggle={this.handleToggle}
+            review={review}
             review_info={review_info}
             onComment={this.handleCommentBtn}
             propInfo={properties}
@@ -357,7 +360,8 @@ export default class RepoReactionDetails extends Component {
     isCI = false,
     isReviewer = false,
     references = [],
-    element = null
+    element = null,
+    schemeOnly = false,
   }) {
     if (typeof container === 'undefined' || !container) return <span />;
     const { reaction } = this.props;
@@ -386,6 +390,7 @@ export default class RepoReactionDetails extends Component {
           updateRepoXvial={() => this.updateRepoXvial()}
           xvialCom={product.xvialCom}
           literatures={references}
+          hideDoi={schemeOnly}
           onVersionChange={(product, version) => {
             this.setState({
               displayedProducts: this.state.displayedProducts.map((sample) => (sample.id == product.id) ? {
@@ -437,6 +442,7 @@ export default class RepoReactionDetails extends Component {
             isLogin={isLogin}
             isReviewer={isReviewer}
             element={analysisElement}
+            hideDoi={schemeOnly}
           />
         </span>
       );
@@ -478,7 +484,8 @@ export default class RepoReactionDetails extends Component {
   renderProductAnalysisView(
     isLogin = false,
     isReviewer = false,
-    references = []
+    references = [],
+    schemeOnly = false
   ) {
     const products = this.state.displayedProducts;
     if (typeof products === 'undefined' || !products || products.length === 0) {
@@ -500,7 +507,8 @@ export default class RepoReactionDetails extends Component {
           isLogin,
           isReviewer,
           references: prdReferences(product.id, references),
-          element: product
+          element: product,
+          schemeOnly,
         })}
       </div>
     ));
@@ -691,7 +699,6 @@ export default class RepoReactionDetails extends Component {
                   pubState={pubData.state}
                   showComment={showComment}
                   taggData={taggData}
-                  schemeOnly={schemeOnly}
                   canClose={canClose}
                   currComment={
                     (review?.history &&
@@ -747,6 +754,14 @@ export default class RepoReactionDetails extends Component {
                   userInfo={userInfo}
                   pageId={reaction.id}
                 />
+                {/* Under review, the button bar above has it. */}
+                {idyReview && isPublished && (
+                  <RepoRegenerateThumbnailsBtn
+                    compact
+                    elementType="Reaction"
+                    elementId={reaction.id}
+                  />
+                )}
                 &nbsp;
                 <UserCommentModal
                   isPublished={isPublished}
@@ -797,7 +812,7 @@ export default class RepoReactionDetails extends Component {
               {isPublished && (
                 <div style={{ flex: '0 0 auto' }}>
                   <PubQRCode
-                    doi={isPublished ? taggData.doi : ''}
+                    doi={isPublished && !schemeOnly ? taggData.doi : ''}
                     publicationId={pubData.id}
                   />
                 </div>
@@ -843,31 +858,32 @@ export default class RepoReactionDetails extends Component {
             <br />
             <h5>{this.reactionInfo(reaction)}</h5>
             <RepoSegment segments={reaction.segments} isPublic={isPublished} />
-            {schemeOnly
-              ? ''
-              : this.renderAnalysisView({
-                container: reaction.container,
-                type: 'Reaction',
-                idx: -1,
-                isLogin: idyLogin,
-                isCI: isCI,
-                isReviewer: idyReview,
-                element: reaction,
-              })}
-          {schemeOnly
-            ? ''
-            : this.renderProductAnalysisView(
-                idyLogin,
-                idyReview,
-                literatures
-              )}
+            {/* A scheme-only reaction shows the analyses it was submitted with, if any. */}
+            {this.renderAnalysisView({
+              container: reaction.container,
+              type: 'Reaction',
+              idx: -1,
+              isLogin: idyLogin,
+              isCI,
+              isReviewer: idyReview,
+              element: reaction,
+              schemeOnly,
+            })}
+            {this.renderProductAnalysisView(
+              idyLogin,
+              idyReview,
+              literatures,
+              schemeOnly
+            )}
           </Container>
-          <NMRiumDisplayer
-            sample={reaction}
-            handleSampleChanged={() => {}}
-            handleSubmit={() => {}}
-            readOnly
-          />
+          {/* Embedded in the ELN review-comment pane the surrounding view
+              already mounts the shared spectra/NMRium modals. */}
+          {!this.props.embedded && (
+            <RepoSpectraViewers
+              element={new Reaction(reaction)}
+              samples={this.state.displayedProducts}
+            />
+          )}
         </div>
       </div>
     );
@@ -886,6 +902,9 @@ RepoReactionDetails.propTypes = {
   canClose: PropTypes.bool,
   buttons: PropTypes.arrayOf(PropTypes.string),
   onReviewUpdate: PropTypes.func,
+  // Rendered inside another element view (the MyDB review-comment pane), which
+  // already owns the shared spectra/NMRium modals.
+  embedded: PropTypes.bool,
 };
 
 RepoReactionDetails.defaultProps = {
@@ -899,4 +918,5 @@ RepoReactionDetails.defaultProps = {
   canClose: true,
   buttons: ['Decline', 'Comments', 'Review', 'Submit', 'Accept', 'Revert'],
   onReviewUpdate: () => {},
+  embedded: false,
 };

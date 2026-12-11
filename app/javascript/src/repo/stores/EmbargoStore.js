@@ -17,8 +17,11 @@ class EmbargoStore {
     this.bindListeners({
       handleEmbargoMove: EmbargoActions.moveEmbargo,
       handleEmbargoAssign: EmbargoActions.assignEmbargo,
-      handleEmbargoRelease: [EmbargoActions.releaseEmbargo, EmbargoActions.deleteEmbargo],
+      handleEmbargoRelease: EmbargoActions.releaseEmbargo,
+      handleEmbargoReleaseCancel: EmbargoActions.cancelEmbargoRelease,
+      handleEmbargoDelete: EmbargoActions.deleteEmbargo,
       handleFetchBundles: EmbargoActions.fetchEmbargoBundle,
+      handleRefreshEmbargoBundles: EmbargoActions.getEmbargoBundle,
       handleDisplayEmbargoElement: EmbargoActions.displayReviewEmbargo,
       handleGetEmbargoElements: EmbargoActions.getEmbargoElements,
       handleGetEmbargoElement: EmbargoActions.getEmbargoElement,
@@ -31,11 +34,16 @@ class EmbargoStore {
   }
 
   handleDisplayEmbargoElement(result) {
-    const publication = result?.element?.publication || {};
     if (result?.element?.review_info?.review_level === 0) {
       Aviator.navigate('/home/');
     } else {
       const elementType = (result.element.sample ? 'sample' : 'reaction');
+      // A reaction carries its publication one level down, so reading it off
+      // the element only ever worked for samples and left `review` empty -
+      // which the review dialogs use to decide what can be submitted.
+      const publication = (elementType === 'sample'
+        ? result.element.publication
+        : result.element.reaction?.publication) || {};
       this.setState({
         selectEmbargo: result.element.selectEmbargo,
         guestPage: 'embargo',
@@ -54,7 +62,25 @@ class EmbargoStore {
   }
 
 
-  handleEmbargoRelease() {
+  // A release request answers with when the nightly release will run (an error
+  // has already been shown by the fetcher); the refetched bundle list carries the
+  // request, which turns the Release button into "Release scheduled". The bundle
+  // stays open, so only the list is refetched: fetchEmbargoBundle would empty the
+  // open bundle's submission list.
+  handleEmbargoRelease({ result } = {}) {
+    if (result?.release_request && result.message) alert(result.message);
+    EmbargoActions.getEmbargoBundle();
+  }
+
+  // The refetched bundle list no longer carries the request, which brings the Release button back.
+  handleEmbargoReleaseCancel({ result } = {}) {
+    const text = result?.error || result?.message;
+    if (text) alert(text);
+    EmbargoActions.getEmbargoBundle();
+  }
+
+  // A deleted bundle is gone, so the whole embargo page starts over.
+  handleEmbargoDelete() {
     EmbargoActions.fetchEmbargoBundle();
   }
 
@@ -104,13 +130,30 @@ class EmbargoStore {
   }
 
   handleGetEmbargoElements(results) {
-    const { elements, current_user, embargo_id, embargo } = results;
+    const {
+      elements,
+      current_user,
+      embargo_id,
+      embargo,
+      page,
+      per_page: perPage,
+      total_pages: totalPages,
+      total_elements: totalElements,
+      state: filterState,
+      state_counts: stateCounts,
+    } = results;
     this.setState({
       selectEmbargoId: embargo_id,
       selectEmbargo: embargo,
       elements,
       element: null,
-      currentUser: current_user
+      currentUser: current_user,
+      page: page || 1,
+      perPage: perPage || 10,
+      pages: totalPages || 1,
+      totalElements: totalElements || (elements ? elements.length : 0),
+      filterState: filterState || 'All',
+      stateCounts: stateCounts || {},
     });
   }
 }

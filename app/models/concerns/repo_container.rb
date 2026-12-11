@@ -29,7 +29,7 @@ module RepoContainer
   end
 
   def remove_from_previous_version
-    previous_version = self.tag&.taggable_data['previous_version']
+    previous_version = self.tag&.taggable_data && self.tag&.taggable_data['previous_version']
     if previous_version
       previous_element = Container.find_by(id: previous_version['id'])
       previous_element.untag_as_previous_version

@@ -24,7 +24,13 @@ const PublicSample = (_props) => {
   )) : [];
 
   let sampleTypeDescription = 'Consists of molecule with defined structure';
-  if (sample.decoupled && element.molecule.inchikey === RepoConst.INCHIKEY_DUMMY) {
+  if (sample.sample_type === RepoConst.SAMPLE_TYPE_MIXTURE) {
+    const count = sample.components?.length || 0;
+    sampleTypeDescription =
+      count > 0
+        ? `Mixture of ${count} component${count > 1 ? 's' : ''}`
+        : 'Mixture';
+  } else if (sample.decoupled && element.molecule.inchikey === RepoConst.INCHIKEY_DUMMY) {
     sampleTypeDescription = 'Includes only undefined structural components';
   } else if (sample.decoupled && element.molecule.inchikey !== RepoConst.INCHIKEY_DUMMY) {
     sampleTypeDescription = 'Includes a fragment with defined structure';

@@ -26,7 +26,7 @@
     <title xml:lang="en-US"><%= pub_tag['label'] %></title>
   </titles>
   <% config = publisher_config %>
-  <%= render_publisher(config) %>
+  <%== render_publisher(config) %>
   <publicationYear><%= pub.published_at&.strftime("%Y") || Time.now.strftime("%Y") %></publicationYear>
   <% if pub_tag['contributors'].present? %>
   <contributors>
@@ -53,22 +53,18 @@
     </contributor>
   </contributors>
   <% end %>
-  <dates>
-    <date dateType="Submitted"><%= pub.created_at %></date>
-    <date dateType="Accepted"><%= pub.accepted_at %></date>
-  </dates>
-  <subjects>
-    <subject>Chemistry</subject>
-  </subjects>
+  <%== render_dates(pub) %>
+  <%== render_subjects('Chemistry') %>
   <language>en</language>
   <resourceType resourceTypeGeneral="Collection">Collection</resourceType>
   <version>1</version>
+  <%== render_rights(rights) %>
   <descriptions>
     <description xml:lang="en-US" descriptionType="Abstract">
       This contains experimental data from a collection (<%= pub_tag['label'] %>)
     </description>
   </descriptions>
-  <%= render_funding_references(fundings) %>
+  <%== render_funding_references(fundings) %>
   <relatedIdentifiers>
     <% dois[:element_dois].each do |_, ds| %>
       <relatedIdentifier relatedIdentifierType="DOI" relationType="HasPart">https://dx.doi.org/<%= "#{ds[:DOI]}" %></relatedIdentifier>

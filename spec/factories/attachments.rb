@@ -41,6 +41,14 @@ FactoryBot.define do
       aasm_state { :failure }
     end
 
+    # a '##DATA TYPE=LINK' bundle as chemspectra writes them: spectrum, peak table
+    # and metadata blocks wrapped in one file
+    trait :with_spectra_link_bundle do
+      filename { 'spectra_link_bundle.jdx' }
+      file_path { Rails.root.join('spec/fixtures/spectra_link_bundle.jdx') }
+      aasm_state { :peaked }
+    end
+
     trait :with_json_file do
       filename { 'upload.json' }
       file_path { Rails.root.join('spec/fixtures/upload.json') }

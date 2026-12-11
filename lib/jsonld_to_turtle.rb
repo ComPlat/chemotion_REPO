@@ -13,6 +13,13 @@ module JsonldToTurtle
       new.convert(jsonld_data, format: format)
     end
 
+    # Normalize to JSON-native data (String keys/values) so JSON::LD::API,
+    # which expects parsed-JSON input, does not choke on Ruby Symbol keys
+    # such as :@vocab emitted by the JSON-LD builders.
+    def self.normalize(jsonld_data)
+      jsonld_data.is_a?(String) ? JSON.parse(jsonld_data) : JSON.parse(JSON.generate(jsonld_data))
+    end
+
     # Convert and save JSON-LD data to file
     # @param jsonld_data [Hash, String] JSON-LD data as Hash or JSON string
     # @param file_path [String] Path to save the converted file
@@ -59,12 +66,14 @@ module JsonldToTurtle
     # @param format [Symbol] Output format (:turtle, :ntriples, :rdfxml, :jsonld)
     # @return [String] RDF data in the specified format
     def convert(jsonld_data, format: :turtle)
-      # Parse JSON string if needed
-      json_data = jsonld_data.is_a?(String) ? JSON.parse(jsonld_data) : jsonld_data
+      # Parse/normalize input to JSON-native data (String keys)
+      json_data = self.class.normalize(jsonld_data)
 
-      # Create an RDF graph from JSON-LD
+      # Create an RDF graph from JSON-LD. Vendored contexts resolve from disk
+      # (see JsonLd::ContextLoader) so expansion never blocks on an HTTP fetch;
+      # every other context still uses the gem's default loader.
       graph = RDF::Graph.new
-      JSON::LD::API.toRdf(json_data) do |statement|
+      JSON::LD::API.toRdf(json_data, documentLoader: JsonLd::ContextLoader.method(:call)) do |statement|
         graph << statement
       end
 
@@ -95,7 +104,7 @@ module JsonldToTurtle
     # @param jsonld_data [Hash, String] JSON-LD data to validate
     # @return [Boolean] true if valid, false otherwise
     def self.validate_jsonld(jsonld_data)
-      json_data = jsonld_data.is_a?(String) ? JSON.parse(jsonld_data) : jsonld_data
+      json_data = normalize(jsonld_data)
 
       graph = RDF::Graph.new
       JSON::LD::API.toRdf(json_data) do |statement|
@@ -111,7 +120,7 @@ module JsonldToTurtle
     # @param jsonld_data [Hash, String] JSON-LD data
     # @return [Hash] Statistics including triple count, subject count, etc.
     def self.get_statistics(jsonld_data)
-      json_data = jsonld_data.is_a?(String) ? JSON.parse(jsonld_data) : jsonld_data
+      json_data = normalize(jsonld_data)
 
       graph = RDF::Graph.new
       JSON::LD::API.toRdf(json_data) do |statement|

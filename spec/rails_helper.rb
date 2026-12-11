@@ -22,8 +22,23 @@ ENV['RAILS_ENV'] ||= 'test'
 require 'spec_helper'
 require File.expand_path('../config/environment', __dir__)
 require 'rspec/rails'
+
+# The public-repo / archive specs seed a "system" user and public collection
+# whose identity is read from ENV by the app under test (User.chemotion_user
+# finds by SYS_EMAIL; Collection.public_collection finds by PUBLIC_COLL). CI
+# rebuilds .env from a secret that omits these, leaving them nil -- so
+# create(:person, email: nil) fails validation and every dependent example
+# errors. dotenv/.env still win when they set a real value; these are just
+# last-resort defaults (blank? covers both an unset var and an explicit empty
+# string) so the test environment is always self-consistent.
+ENV['SYS_EMAIL'] = 'mail@chemotion.net' if ENV['SYS_EMAIL'].blank?
+ENV['PUBLIC_COLL'] = 'chemotion' if ENV['PUBLIC_COLL'].blank?
 # require 'capybara/rails'
 require 'database_cleaner'
+# let_it_be: build a group's heavy fixtures once (in a transaction rolled back after
+# the group) instead of re-creating them in a per-example before hook. Works with the
+# transaction-based DatabaseCleaner strategy above via nested savepoints.
+require 'test_prof/recipes/rspec/let_it_be'
 
 require 'devise'
 # Add additional requires below this line. Rails is not loaded until this point!

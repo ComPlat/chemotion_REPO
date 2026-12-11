@@ -22,6 +22,7 @@ const buildQuery = (filters = {}) => {
     buildArrayParam('ontologies', filters.ontologies),
     buildArrayParam('reaction_types', filters.reactionTypes),
     buildArrayParam('embargoes', filters.embargoes),
+    buildArrayParam('user_labels', filters.userLabels),
     filters.schemeOnly === undefined || filters.schemeOnly === null
       ? ''
       : buildScalarParam('scheme_only', filters.schemeOnly ? 'true' : 'false'),

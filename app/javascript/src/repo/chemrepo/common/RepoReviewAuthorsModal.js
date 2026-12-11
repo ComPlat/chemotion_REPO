@@ -2,295 +2,203 @@
 import React from 'react';
 import PropTypes from 'prop-types';
 import {
+  Alert,
   Modal,
   Button,
   OverlayTrigger,
   Tooltip,
   Form,
-  Card,
-  ListGroup,
-  Badge,
 } from 'react-bootstrap';
-import Select from 'react-select';
-import uuid from 'uuid';
-import { findIndex, filter, uniq, flattenDeep, cloneDeep } from 'lodash';
-import { OrcidIcon, RorLink } from 'src/repo/repoHome/RepoCommon';
+import { cloneDeep, uniq, uniqueId } from 'lodash';
 import RepositoryFetcher from 'src/repo/fetchers/RepositoryFetcher';
 import UsersFetcher from 'src/fetchers/UsersFetcher';
-import SelectionField from 'src/repo/others/SelectionField';
 import PublicFetcher from 'src/repo/fetchers/PublicFetcher';
 import CollaboratorFetcher from 'src/repo/fetchers/CollaboratorFetcher';
 import ReviewActions from 'src/repo/actions/ReviewActions';
-import DeleteConfirmBtn from 'src/repo/others/DeleteConfirmBtn';
 import EmbargoActions from 'src/repo/actions/EmbargoActions';
+import EmbargoFetcher from 'src/repo/fetchers/EmbargoFetcher';
 import UserStore from 'src/stores/alt/stores/UserStore';
 import RepoConst from 'src/repo/chemrepo/common/RepoConst';
+import {
+  AffiliationEditor,
+  CollaboratorPicker,
+  EmptyState,
+  PersonRow,
+  Section,
+  affiliationFieldKeys,
+  fitsOrg,
+} from 'src/repo/chemrepo/common/RepoAuthorsParts';
 
-const orcidBadge = (orcid) => {
-  if (orcid == null) return null;
-  return (
-    <Badge bg="light" className="border text-secondary p-1 px-2 d-flex align-items-center">
-      <span className="me-2"><OrcidIcon orcid={orcid} /></span>
-      {orcid}
-    </Badge>
-  );
+// Field keys of the contributor's affiliation form carry this prefix, so they stay apart from
+// those of the same person listed as an author.
+const CONTRIBUTOR_PREFIX = 'contributor_';
+
+// What every opening of the modal starts from.
+const FRESH_COPY = {
+  fields: {},
+  openAffForms: {},
+  profileLoading: {},
+  profileNotes: {},
+  selectedAuthor: null,
+  selectedReviewer: null,
+  behalfConfirmed: false,
+  behalfError: false,
+  error: null,
+  saving: false,
+  loadingOrcid: false,
+  applyToBundle: false,
+  applyContributorToBundle: false,
+  applying: false,
+  bundleResult: null,
 };
 
-// Add CSS styles to ensure minimum field widths
-const affFieldStyles = `
-  .author-modal-dialog {
-    max-width: 90vw !important;
-    width: 90vw !important;
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+// Ids are compared as numbers, the way the server stores them; a blob may hold one as text.
+const sameId = (a, b) => Number(a) === Number(b);
+const sameIds = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
+
+// An embargo's author list can name one person twice, once per set of affiliations, and an old
+// blob may hold an author without an id. So each author row gets its own key, which addresses it
+// in the modal and is left out of what is saved.
+const withRowKey = (creator) => ({ ...creator, rowKey: uniqueId('author_') });
+const withoutRowKey = ({ rowKey, ...person }) => person;
+
+// The key of the person's form fields, open form and profile note.
+const fieldKeyOf = (person, prefix) => (prefix === CONTRIBUTOR_PREFIX ? `${prefix}${person.id}` : person.rowKey);
+const toOption = (collaborator) => ({ label: collaborator.name, value: collaborator.id, collaborator });
+
+// `contributors` is a Hash in everything the app publishes; save_repo_authors also accepts an
+// Array, which this modal neither shows nor edits.
+const plainContributor = (taggData) => {
+  const contributors = taggData?.contributors;
+  if (!contributors || Array.isArray(contributors) || typeof contributors !== 'object') return null;
+  return contributors;
+};
+
+// Every author and the contributor through `fn`.
+const mapPeople = (taggData, fn) => {
+  const next = { ...taggData, creators: taggData.creators.map(fn) };
+  if (plainContributor(next)) next.contributors = fn(next.contributors);
+  return next;
+};
+
+// The entry `person` stands for -- the contributor, or that author row -- through `fn`.
+const updatePerson = (taggData, person, prefix, fn) => (prefix === CONTRIBUTOR_PREFIX
+  ? { ...taggData, contributors: fn(taggData.contributors) }
+  : { ...taggData, creators: taggData.creators.map((c) => (c.rowKey === person.rowKey ? fn(c) : c)) });
+
+const findPerson = (taggData, person, prefix) => (prefix === CONTRIBUTOR_PREFIX
+  ? plainContributor(taggData)
+  : taggData.creators.find((c) => c.rowKey === person.rowKey));
+
+// The labels of `entries` ({ id, label }) join the label map and the id list.
+const withAffiliations = (taggData, entries) => ({
+  ...taggData,
+  affiliations: { ...taggData.affiliations, ...Object.fromEntries(entries.map((a) => [a.id, a.label])) },
+  affiliation_ids: uniq([...(taggData.affiliation_ids || []), ...entries.map((a) => a.id)]),
+});
+
+// A profile's affiliations also bring their RORs.
+const withProfileAffiliations = (taggData, profileAffs) => {
+  const rors = { ...taggData.rors };
+  profileAffs.forEach((a) => {
+    if (a.ror_id) rors[a.id] = a.ror_id;
+  });
+  return { ...withAffiliations(taggData, profileAffs), rors };
+};
+
+// An ORCID iD belongs to the person, not to one of their roles, so every entry with their id
+// takes it. `orcids` maps numeric user ids to iDs.
+const withOrcids = (taggData, orcids) => mapPeople(taggData, (p) => {
+  const orcid = orcids.get(Number(p.id));
+  return orcid ? { ...p, ORCID: orcid } : p;
+});
+
+const profileNote = (hasAffiliations, affiliationsChanged, orcidChanged) => {
+  if (!hasAffiliations) {
+    return {
+      variant: 'warning',
+      text: orcidChanged
+        ? 'The profile has no current affiliation, so only the ORCID iD was updated.'
+        : 'The profile has no current affiliation, so nothing was changed.',
+    };
   }
-`;
-
-const addAffTooltip = (
-  <Tooltip id="addAff_tooltip">Add affiliation for this Publication</Tooltip>
-);
-const removeAffTooltip = (
-  <Tooltip id="rmAff_tooltip">
-    Remove this affiliation from this Publication
-  </Tooltip>
-);
-
-const lineAff = (creator, aid, affs, onDeleteAff, rors = {}) => {
-  const removeBtn = (
-    <OverlayTrigger placement="top" overlay={removeAffTooltip}>
-      <Button
-        size="sm"
-        variant="danger"
-        className="px-2 py-1"
-        onClick={() => onDeleteAff(creator, aid)}
-      >
-        <i className="fa fa-trash-o" />
-      </Button>
-    </OverlayTrigger>
-  );
-  return (
-    <div key={uuid.v4()} className="d-flex align-items-center justify-content-between p-1 mb-1 bg-light border rounded">
-      <div className="d-flex align-items-center flex-grow-1 mr-3 text-break">
-        <span className="font-weight-bold" style={{ fontSize: '0.9em' }}>{affs[aid]}</span>
-        {rors && rors[aid] && <span className="ml-2"><RorLink rorId={rors[aid]} /></span>}
-      </div>
-      <div className="ml-2">
-        {removeBtn}
-      </div>
-    </div>
-  );
+  const changed = [affiliationsChanged && 'affiliations', orcidChanged && 'ORCID iD'].filter(Boolean);
+  return {
+    variant: 'success',
+    text: changed.length > 0
+      ? `Updated the ${changed.join(' and ')} from the profile.`
+      : 'Already the same as the profile.',
+  };
 };
 
-const secAff = (fields, g, countries, organizations, departments, onAddAff, onDeleteAff, onInputChange, prefix = '') => {
-  const orgKey = `${prefix}${g.id}@line_organization`;
-  const deptKey = `${prefix}${g.id}@line_department`;
-  const countryKey = `${prefix}${g.id}@line_country`;
-
-  const selectedOrg = fields[orgKey] || '';
-
-  // Filter departments by the selected organization
-  const filteredDepartments = selectedOrg
-    ? departments.filter(dept => dept.organization === selectedOrg || !dept.organization)
-    : departments;
-
-  // Check if fields meet minimum length requirements
-  const orgValue = fields[orgKey] || '';
-  const deptValue = fields[deptKey] || '';
-  const countryValue = fields[countryKey] || '';
-
-  // Minimum length for each field (3 characters)
-  const minLength = 3;
-  const isOrgValid = orgValue.length >= minLength || orgValue.length === 0;
-  const isDeptValid = deptValue.length >= minLength || deptValue.length === 0;
-  const isCountryValid = countryValue.length >= minLength || countryValue.length === 0;
-
-  // Determine if the add button should be enabled
-  const isAddButtonEnabled =
-    orgValue.length >= minLength &&
-    deptValue.length >= minLength &&
-    countryValue.length >= minLength;
-
-  return (
-    <div className="d-flex flex-wrap align-items-start bg-white p-2 border rounded shadow-sm mt-1" style={{ gap: '0.5rem' }}>
-      <div style={{ flex: 1, minWidth: '200px' }}>
-        <div className="small font-weight-bold mb-1 text-secondary">Organization</div>
-        <SelectionField
-          options={organizations}
-          value={orgValue}
-          field={orgKey}
-          placeholder="e.g. Karlsruhe Institute of Technology"
-          onChange={onInputChange}
-          isCreatable
-        />
-        {!isOrgValid && <small className="text-danger mt-1 d-block">Min 3 chars required</small>}
-      </div>
-      <div style={{ flex: 1, minWidth: '200px' }}>
-        <div className="small font-weight-bold mb-1 text-secondary">Department</div>
-        <SelectionField
-          options={filteredDepartments}
-          value={deptValue}
-          field={deptKey}
-          placeholder="e.g. Institute of Organic Chemistry"
-          onChange={onInputChange}
-          isCreatable
-        />
-        {!isDeptValid && <small className="text-danger mt-1 d-block">Min 3 chars required</small>}
-      </div>
-      <div style={{ flex: 1, minWidth: '150px' }}>
-        <div className="small font-weight-bold mb-1 text-secondary">Country</div>
-        <SelectionField
-          options={countries}
-          value={countryValue}
-          field={countryKey}
-          onChange={onInputChange}
-          placeholder="e.g. Germany"
-        />
-        {!isCountryValid && <small className="text-danger mt-1 d-block">Min 3 chars required</small>}
-      </div>
-      <div className="d-flex align-items-end mb-1" style={{ height: '62px' }}>
-        <OverlayTrigger placement="top" overlay={addAffTooltip}>
-          <Button
-            variant="success"
-            className="rounded px-2 py-1 shadow-sm"
-            onClick={() => onAddAff(g)}
-            disabled={!isAddButtonEnabled}
-          >
-            <i className="fa fa-plus" aria-hidden="true" />
-          </Button>
-        </OverlayTrigger>
-      </div>
-    </div>
-  );
-};
-
-const affbody = (taggData, creator, fields, countries, organizations, departments, onAddAff, onDeleteAff, onInputChange) => {
-  const affs = taggData.affiliations || {};
-  const rors = taggData.rors || {};
-  const mainAff = creator.affiliationIds && creator.affiliationIds.length > 0 ?
-    creator.affiliationIds.map(aid => lineAff(creator, aid, affs, onDeleteAff, rors)) : '';
-    creator.affiliations = creator.affiliationIds.map(aid => affs[aid]);
-  const moreAff = secAff(fields, creator, countries, organizations, departments, onAddAff, onDeleteAff, onInputChange) || '';
-
-  return (
-    <div className="w-100 mt-2">
-      <div className="mb-2">
-        {mainAff}
-      </div>
-      <div>
-        {moreAff}
-      </div>
-    </div>
-  );
-};
-
-// Function for contributor affiliation management, similar to affbody but for contributors
-const contributorAffBody = (taggData, contributor, fields, countries, organizations, departments, onAddContributorAff, onDeleteContributorAff, onInputChange) => {
-  const affs = taggData.affiliations || {};
-  const rors = taggData.rors || {};
-
-  // Create affiliationIds if not exists
-  if (!contributor.affiliationIds) {
-    contributor.affiliationIds = [];
-  }
-console.log(contributor)
-  const mainAff = contributor.affiliationIds && contributor.affiliationIds.length > 0 ?
-    contributor.affiliationIds.map(aid => lineAff(contributor, aid, affs, onDeleteContributorAff, rors)) : '';
-  contributor.affiliations = contributor.affiliationIds.map(aid => affs[aid]);
-
-  const moreAff = secAff(fields, contributor, countries, organizations, departments, onAddContributorAff, onDeleteContributorAff, onInputChange, 'contributor_') || '';
-
-  return (
-    <div className="w-100">
-      <div className="mb-2">
-        {mainAff}
-      </div>
-      <div>
-        {moreAff}
-      </div>
-    </div>
-  );
-};
-
+// The fetchers this modal calls resolve to the server's JSON, or to { error } when the request
+// failed, so each answer is checked for `error` only.
 export default class RepoReviewAuthorsModal extends React.Component {
   constructor(props) {
     super(props);
     this.state = {
-      // eslint-disable-next-line react/destructuring-assignment
+      ...FRESH_COPY,
       taggData: null,
       leaders: null,
       modalShow: false,
-      selectedAuthors: null,
       collaborations: [],
       countries: [],
-      fields: {},
       organizations: [],
       departments: [],
     };
+    this.bodyRef = React.createRef();
+    // Bumped whenever the modal opens or has closed. An edit request answered after that belongs
+    // to a copy that is gone (or was replaced by a fresh one), so its answer is dropped.
+    this.session = 0;
 
-    this.handleSelectAuthors = this.handleSelectAuthors.bind(this);
+    this.handleOpen = this.handleOpen.bind(this);
+    this.handleClose = this.handleClose.bind(this);
+    this.handleExited = this.handleExited.bind(this);
     this.handleInputChange = this.handleInputChange.bind(this);
-    this.onAddAff = this.onAddAff.bind(this);
-    this.onDeleteAff = this.onDeleteAff.bind(this);
-    this.onAddContributorAff = this.onAddContributorAff.bind(this);
-    this.onDeleteContributorAff = this.onDeleteContributorAff.bind(this);
     this.onAddNewAuthor = this.onAddNewAuthor.bind(this);
     this.onAddNewReviewer = this.onAddNewReviewer.bind(this);
     this.onSave = this.onSave.bind(this);
     this.loadOrcid = this.loadOrcid.bind(this);
-    this.handleDeleteAuthor = this.handleDeleteAuthor.bind(this);
-    this.handleDeleteLeader = this.handleDeleteLeader.bind(this);
-    this.handleClose = this.handleClose.bind(this);
+    this.scrollToTop = this.scrollToTop.bind(this);
   }
 
   componentDidMount() {
     Promise.all([
       CollaboratorFetcher.fetchMyCollaborations(),
       PublicFetcher.fetchAllAffiliationData(),
-    ]).then(
-      ([
-        collaborationsResult,
-        affiliationData,
-      ]) => {
-        const collaborations = collaborationsResult?.authors || [];
+    ]).then(([collaborationsResult, affiliationData]) => {
+      const collaborations = collaborationsResult?.authors || [];
 
-        // Process countries from the hierarchical data structure
-        const countries = affiliationData?.countries || [];
-        const formattedCountries = countries
-          .filter(country => country != null && country !== '')
-          .map(country => ({ label: country, value: country }));
+      const countries = (affiliationData?.countries || [])
+        .filter((country) => country != null && country !== '')
+        .map((country) => ({ label: country, value: country }));
 
-        // Process organizations from the hierarchical data structure
-        const organizationData = affiliationData?.organizations || {};
-        const organizations = Object.keys(organizationData)
-          .filter(org => org != null && org !== '')
-          .map(org => ({
-            label: org,
-            value: org,
-            ror_id: organizationData[org].ror_id,
-            country: organizationData[org].country
-          }));
+      const organizationData = affiliationData?.organizations || {};
+      const organizations = Object.keys(organizationData)
+        .filter((org) => org != null && org !== '')
+        .map((org) => ({
+          label: org,
+          value: org,
+          ror_id: organizationData[org].ror_id,
+          country: organizationData[org].country,
+        }));
 
-        // Process departments from the hierarchical data structure
-        const departments = [];
-        Object.keys(organizationData).forEach(org => {
-          const orgDepartments = organizationData[org].departments || {};
-          Object.keys(orgDepartments).forEach(dept => {
-            if (dept && dept.length > 1) {
-              departments.push({
-                label: dept,
-                value: dept,
-                organization: org
-              });
-            }
-          });
+      const departments = [];
+      Object.keys(organizationData).forEach((org) => {
+        Object.keys(organizationData[org].departments || {}).forEach((dept) => {
+          if (dept && dept.length > 1) {
+            departments.push({ label: dept, value: dept, organization: org });
+          }
         });
+      });
 
-        this.setState({
-          collaborations,
-          countries: formattedCountries,
-          organizations,
-          departments,
-        });
-      }
-    ).catch(error => {
+      this.setState({
+        collaborations, countries, organizations, departments,
+      });
+    }).catch((error) => {
+      // eslint-disable-next-line no-console
       console.error('Error fetching affiliations data:', error);
       this.setState({
         collaborations: [],
@@ -300,585 +208,652 @@ export default class RepoReviewAuthorsModal extends React.Component {
           { label: 'Institute of Organic Chemistry', value: 'Institute of Organic Chemistry' },
           { label: 'Department of Chemistry', value: 'Department of Chemistry' },
           { label: 'School of Science', value: 'School of Science' },
-        ]
+        ],
       });
     });
   }
 
-  componentDidUpdate(prevProps, prevState) {
-    if (this.state.modalShow && !prevState.modalShow) {
-      console.log(this.props.taggData);
-      this.setState({
-        taggData: cloneDeep(this.props.taggData || {}),
-        leaders: cloneDeep(this.props.leaders || []),
-      });
-    }
-  }
+  // The modal edits a copy, so closing it without saving leaves the page's data untouched. The
+  // copy has a creators list, every author in it a row key, and every person an affiliationIds list.
+  handleOpen() {
+    this.session += 1;
+    const { taggData, leaders } = this.props;
+    const copy = cloneDeep(taggData || {});
+    copy.creators = (copy.creators || []).map(withRowKey);
 
-  componentWillUnmount() {
     this.setState({
-      taggData: null,
-      leaders: null,
+      ...FRESH_COPY,
+      modalShow: true,
+      taggData: mapPeople(copy, (p) => ({ ...p, affiliationIds: p.affiliationIds || [] })),
+      leaders: cloneDeep(leaders || []),
     });
   }
 
-  handleInputChange(type, ev) {
-    let { fields } = this.state;
-
-    switch (type) {
-      case 'country':
-        fields.country = ev && ev.value;
-        break;
-      case 'organization':
-        fields.organization = ev && ev.value;
-        break;
-      case 'department':
-        fields.department = ev && ev.value;
-        break;
-      default:
-        if (typeof fields === 'undefined') {
-          fields = {};
-        }
-
-        // Handle organization change to reset the department if needed
-        if (type.includes('@line_organization')) {
-          const creatorId = type.split('@')[0];
-
-          // Set the organization value first
-          fields[type] = ev && ev.value;
-
-          // Reset department when organization changes
-          if (fields[`${creatorId}@line_department`]) {
-            // Check if the department belongs to the selected organization
-            const { departments } = this.state;
-            const selectedOrg = ev && ev.value;
-            const currentDept = fields[`${creatorId}@line_department`];
-
-            const deptBelongsToOrg = departments.some(
-              dept => dept.value === currentDept &&
-                     (dept.organization === selectedOrg || !dept.organization)
-            );
-
-            if (!deptBelongsToOrg) {
-              // Reset department if it doesn't belong to the selected organization
-              fields[`${creatorId}@line_department`] = '';
-
-              // Force a complete state update to ensure proper re-render with styles
-              this.setState({ fields }, () => {
-                // Use forceUpdate to ensure styles are re-applied
-                this.forceUpdate();
-              });
-
-              // Return early to prevent the normal setState at the end
-              return;
-            }
-          }
-        } else {
-          // For non-organization fields, just set the value
-          fields[type] = ev && ev.value;
-        }
-    }
-
-    // Normal setState for most cases
-    this.setState({ fields });
-  }
-
-  handleSelectAuthors(val) {
-    if (val) {
-      this.setState({ selectedAuthors: val });
-    }
-  }
-
-  handleDeleteLeader(leader) {
-    const leaders = this.state.leaders || this.props.leaders;
-    const newLeaders = filter(leaders, o => o.id !== leader.id);
-    this.setState({ leaders: newLeaders });
-  }
-
-  handleDeleteAuthor(author) {
-    const taggData = this.state.taggData || this.props.taggData;
-    const { creators, author_ids } = taggData;
-    taggData.creators = filter(creators, o => o.id !== author.id);
-    taggData.author_ids = filter(author_ids, o => o !== author.id);
-    this.setState({
-      taggData,
-    });
-  }
-
+  // A save or bundle apply under way keeps the modal open, and its X, Escape and Cancel away: it
+  // reports there what was done, or refused, and an answer must not land in a modal that was
+  // closed or reopened meanwhile.
   handleClose() {
-    this.setState({ taggData: null, leaders: null, modalShow: false });
+    if (this.isBusy()) return;
+    this.setState({ modalShow: false });
+  }
+
+  // The copy is dropped only once the modal has faded out, so its content does not blank first.
+  handleExited() {
+    this.session += 1;
+    this.setState({ taggData: null, leaders: null });
+  }
+
+  handleInputChange(field, ev) {
+    const value = (ev && ev.value) || '';
+    this.setState((prev) => {
+      const fields = { ...prev.fields, [field]: value };
+      // A department picked for another organization no longer fits once the organization changes.
+      if (field.endsWith('@line_organization')) {
+        const [, deptKey] = affiliationFieldKeys(field.split('@')[0]);
+        const dept = fields[deptKey];
+        if (dept && !prev.departments.some((d) => d.value === dept && fitsOrg(d, value))) {
+          fields[deptKey] = '';
+        }
+      }
+      return { fields };
+    });
+  }
+
+  handleDeleteLeader(index) {
+    this.setState((prev) => ({ leaders: prev.leaders.filter((_, i) => i !== index) }));
+  }
+
+  // A person listed twice stays an author while one of their rows is left.
+  handleDeleteAuthor(author) {
+    this.setState((prev) => {
+      const creators = prev.taggData.creators.filter((c) => c.rowKey !== author.rowKey);
+      const stillListed = creators.some((c) => sameId(c.id, author.id));
+      const authorIds = prev.taggData.author_ids || [];
+      return {
+        taggData: {
+          ...prev.taggData,
+          creators,
+          author_ids: stillListed ? authorIds : authorIds.filter((id) => !sameId(id, author.id)),
+        },
+      };
+    });
+  }
+
+  handleToggleAffForm(key, open) {
+    this.setState((prev) => ({ openAffForms: { ...prev.openAffForms, [key]: open } }));
+  }
+
+  // Whether an answer to a request sent in `session` still belongs to the open copy.
+  isCurrent(session) {
+    return session === this.session;
+  }
+
+  isBusy() {
+    const { saving, applying } = this.state;
+    return saving || applying;
   }
 
   onAddNewAuthor() {
-    const { selectedAuthors, collaborations } = this.state;
-    const taggData = this.state.taggData || this.props.taggData;
-    const { affiliations, creators, affiliation_ids, author_ids } = taggData;
+    const { selectedAuthor: { collaborator } } = this.state;
+    const current = collaborator.current_affiliations || [];
+    const labels = current.map((ca) => ({
+      id: ca.id,
+      label: [ca.department, ca.organization, ca.country].join(', '),
+    }));
 
-    const coidx = findIndex(
-      collaborations,
-      o => o.id === selectedAuthors.value
-    );
-    const selCol = collaborations[coidx];
-    const affIds = selCol.current_affiliations.map(ca => ca.id);
-
-    // eslint-disable-next-line array-callback-return
-    selCol.current_affiliations.map(ca => {
-      affiliations[ca.id] = [ca.department, ca.organization, ca.country].join(
-        ', '
-      );
+    this.setState((prev) => {
+      const taggData = withAffiliations(prev.taggData, labels);
+      taggData.creators = [
+        ...taggData.creators,
+        withRowKey({
+          id: collaborator.id,
+          familyName: collaborator.last_name,
+          givenName: collaborator.first_name,
+          name: collaborator.name,
+          ORCID: collaborator.orcid,
+          affiliationIds: labels.map((a) => a.id),
+        }),
+      ];
+      taggData.author_ids = [...(taggData.author_ids || []), collaborator.id];
+      return { taggData, selectedAuthor: null };
     });
-
-    const newAuthor = {
-      id: selCol.id,
-      familyName: selCol.last_name,
-      givenName: selCol.first_name,
-      name: selCol.name,
-      ORCID: selCol.orcid,
-      affiliationIds: affIds,
-    };
-
-    creators.push(newAuthor);
-
-    taggData.creators = creators;
-    taggData.affiliation_ids = uniq(
-      flattenDeep(affiliation_ids.concat(affIds))
-    );
-    author_ids.push(newAuthor.id);
-    taggData.author_ids = author_ids;
-    taggData.affiliations = affiliations;
-    this.setState({ taggData, selectedAuthors: null });
   }
 
   onAddNewReviewer() {
-    const { selectedAuthors, collaborations } = this.state;
-    const leaders = this.state.leaders || this.props.leaders;
-
-    const coidx = findIndex(
-      collaborations,
-      o => o.id === selectedAuthors.value
-    );
-    const selCol = collaborations[coidx];
-
-    const newLeader = {
-      id: selCol.id,
-      name: selCol.name,
-    };
-
-    leaders.push(newLeader);
-    this.setState({ leaders, selectedAuthors: null });
+    const { selectedReviewer: { collaborator } } = this.state;
+    this.setState((prev) => ({
+      leaders: [...prev.leaders, { id: collaborator.id, name: collaborator.name }],
+      selectedReviewer: null,
+    }));
   }
 
-  onAddContributorAff(contributor) {
+  // Authors and the contributor share this; `prefix` tells which one `person` is.
+  onAddAff(person, prefix) {
     const { fields } = this.state;
-    const taggData = this.state.taggData || this.props.taggData;
-    const department = fields[`contributor_${contributor.id}@line_department`];
-    const organization = fields[`contributor_${contributor.id}@line_organization`];
-    const country = fields[`contributor_${contributor.id}@line_country`];
-    const { affiliations, affiliation_ids } = taggData;
-
-    // Ensure contributor has affiliationIds array
-    if (!contributor.affiliationIds) {
-      contributor.affiliationIds = [];
-    }
-
+    const key = fieldKeyOf(person, prefix);
+    const [orgKey, deptKey, countryKey] = affiliationFieldKeys(key);
     const params = {
-      department,
-      organization,
-      country,
+      department: fields[deptKey],
+      organization: fields[orgKey],
+      country: fields[countryKey],
     };
 
-    UsersFetcher.findAndCreateAff(params).then(result => {
+    const { session } = this;
+    UsersFetcher.findAndCreateAff(params).then((result) => {
+      if (!this.isCurrent(session)) return;
       if (result.error) {
-        alert(result.error);
-      } else {
-        affiliations[result.id] = result.aff_output;
-        contributor.affiliationIds.push(result.id);
-
-        // Clear fields after adding
-        fields[`contributor_${contributor.id}@line_department`] = '';
-        fields[`contributor_${contributor.id}@line_organization`] = '';
-        fields[`contributor_${contributor.id}@line_country`] = '';
-
-        taggData.affiliations = affiliations;
-        affiliation_ids.push(result.id);
-        taggData.affiliation_ids = uniq(flattenDeep(affiliation_ids));
-        taggData.contributors = contributor;
-
-        this.setState({ taggData, fields });
+        this.showError(result.error);
+        return;
       }
+      const withAff = (p) => (p.affiliationIds.includes(result.id)
+        ? p
+        : { ...p, affiliationIds: [...p.affiliationIds, result.id] });
+
+      this.setState((prev) => ({
+        taggData: updatePerson(
+          withAffiliations(prev.taggData, [{ id: result.id, label: result.aff_output }]),
+          person,
+          prefix,
+          withAff,
+        ),
+        fields: {
+          ...prev.fields, [orgKey]: '', [deptKey]: '', [countryKey]: '',
+        },
+        openAffForms: { ...prev.openAffForms, [key]: false },
+        profileNotes: { ...prev.profileNotes, [key]: null },
+      }));
     });
   }
 
-  onDeleteContributorAff(contributor, aid) {
-    const taggData = this.state.taggData || this.props.taggData;
-
-    if (!contributor.affiliationIds) {
-      contributor.affiliationIds = [];
-    }
-
-    contributor.affiliationIds = contributor.affiliationIds.filter(id => id !== aid);
-    taggData.contributors = contributor;
-
-    this.setState({ taggData });
+  onDeleteAff(person, aid, prefix) {
+    const key = fieldKeyOf(person, prefix);
+    const without = (p) => ({ ...p, affiliationIds: p.affiliationIds.filter((id) => id !== aid) });
+    this.setState((prev) => ({
+      taggData: updatePerson(prev.taggData, person, prefix, without),
+      profileNotes: { ...prev.profileNotes, [key]: null },
+    }));
   }
 
-  onAddAff(g) {
-    const { fields } = this.state;
-    const taggData = this.state.taggData || this.props.taggData;
-    const department = fields[`${g.id}@line_department`];
-    const organization = fields[`${g.id}@line_organization`];
-    const country = fields[`${g.id}@line_country`];
-    const { affiliations, creators, affiliation_ids } = taggData;
-
-    const params = {
-      department,
-      organization,
-      country,
-    };
-
-    UsersFetcher.findAndCreateAff(params).then(result => {
-      if (result.error) {
-        alert(result.error);
-      } else {
-        affiliations[result.id] = result.aff_output;
-        g.affiliationIds.push(result.id);
-        const idx = findIndex(creators, o => o.id === g.id);
-        fields[`${g.id}@line_department`] = '';
-        fields[`${g.id}@line_organization`] = '';
-        fields[`${g.id}@line_country`] = '';
-        taggData.affiliations = affiliations;
-        // eslint-disable-next-line camelcase
-        affiliation_ids.push(result.id);
-        taggData.affiliation_ids = uniq(flattenDeep(affiliation_ids));
-        taggData.creators[idx] = g;
-
-        this.setState({ taggData, fields });
-      }
+  // Replaces the person's affiliations on this submission with the current ones in their profile,
+  // and their ORCID iD with the profile's, as a new submission would take them. A profile without
+  // any affiliation, or without an ORCID iD, leaves that part as it is. Nothing is stored before
+  // Save.
+  onUseProfileAffs(person, prefix) {
+    const key = fieldKeyOf(person, prefix);
+    const settle = (prev, note) => ({
+      profileLoading: { ...prev.profileLoading, [key]: false },
+      profileNotes: { ...prev.profileNotes, [key]: note },
     });
-  }
 
-  onDeleteAff(g, aid) {
-    // eslint-disable-next-line react/destructuring-assignment
-    const taggData = this.state.taggData || this.props.taggData;
-    const { creators } = taggData;
+    this.setState((prev) => ({
+      profileLoading: { ...prev.profileLoading, [key]: true },
+      profileNotes: { ...prev.profileNotes, [key]: null },
+    }));
+    const { session } = this;
+    CollaboratorFetcher.loadProfileAffiliations({ ids: [person.id] }).then((result) => {
+      if (!this.isCurrent(session)) return;
+      // An id the endpoint has no profile for -- not a Person or Collaborator, gone, or not one the
+      // user may look up -- is left out of the answer.
+      const entry = (result.affiliations || []).find((e) => sameId(e.id, person.id));
+      this.setState((prev) => {
+        const current = findPerson(prev.taggData, person, prefix);
+        // The author was removed while the profile loaded.
+        if (!current) return settle(prev, null);
+        if (result.error) return settle(prev, { variant: 'danger', text: result.error });
+        if (!entry) {
+          return settle(prev, {
+            variant: 'warning',
+            text: 'No profile was found for this person, so nothing was changed.',
+          });
+        }
 
-    g.affiliationIds = g.affiliationIds.filter(id => id !== aid);
-    const cx = findIndex(creators, o => o.id === g.id);
-    taggData.creators[cx] = g;
-    this.setState({ taggData });
+        const profileAffs = entry.affiliations;
+        const ids = profileAffs.map((a) => a.id);
+        const hasAffiliations = ids.length > 0;
+        const affiliationsChanged = hasAffiliations && !sameIds(ids, current.affiliationIds);
+        const orcidChanged = !!entry.orcid && entry.orcid !== current.ORCID;
+        let { taggData } = prev;
+        if (hasAffiliations) {
+          taggData = updatePerson(
+            withProfileAffiliations(taggData, profileAffs),
+            person,
+            prefix,
+            (p) => ({ ...p, affiliationIds: ids }),
+          );
+        }
+        if (orcidChanged) taggData = withOrcids(taggData, new Map([[Number(person.id), entry.orcid]]));
+
+        return {
+          taggData,
+          openAffForms: hasAffiliations ? { ...prev.openAffForms, [key]: false } : prev.openAffForms,
+          ...settle(prev, profileNote(hasAffiliations, affiliationsChanged, orcidChanged)),
+        };
+      });
+    });
   }
 
   onSave() {
-    const { taggData, leaders, collaborations } = this.state;
-    const { element } = this.props;
-    const elementId = element.element_id || element.id;
-    const elementType = element.element_type || element.elementType;
+    const {
+      taggData, leaders, collaborations, behalfConfirmed,
+    } = this.state;
+    const { elementId, elementType } = this.elementRef();
 
-    if (taggData == null && leaders == null) {
-      alert('no changes!');
-      return true;
+    if (taggData.creators.length > 0 && !behalfConfirmed) {
+      this.setState({ behalfError: true });
+      return;
     }
 
-    if (taggData != null) {
-      const { creators } = taggData;
-      const authorCount = (creators || []).length;
-
-      if (authorCount > 0 && !this.refBehalfAsAuthor.checked) {
-        alert(
-          `Please confirm you are contributing on behalf of the author${
-            authorCount > 0 ? 's' : ''
-          }.'`
-        );
-        return true;
-      }
-    }
-
-    if (leaders != null) {
-      const filterAcc = collaborations.filter(
-        ({ id, type }) =>
-          leaders.some(leader => leader.id === id) && type === 'Collaborator'
+    const accountless = collaborations.filter(
+      ({ id, type }) => type === 'Collaborator' && leaders.some((leader) => leader.id === id)
+    );
+    if (accountless.length > 0) {
+      this.showError(
+        `Collaborators without an account cannot be group lead reviewers: ${accountless.map((c) => c.name).join(', ')}.`
       );
-      if (filterAcc.length > 0) {
-        alert(
-          'The selected collaborator does not have an account and cannot be a group lead reviewer.'
-        );
-        return true;
-      }
+      return;
     }
+
+    // The affiliation labels travel with each person into the DataCite document, so they are
+    // rebuilt from the ids that are being saved.
+    const labels = taggData.affiliations || {};
+    const payload = mapPeople(taggData, (p) => ({
+      ...withoutRowKey(p),
+      affiliations: p.affiliationIds.map((aid) => labels[aid]),
+    }));
+    // Taken now: the save answers after the state may have moved on.
+    const bundle = this.shouldApplyToBundle() ? this.bundlePayload() : null;
+
+    // A report of an earlier bundle apply no longer describes what is being saved.
+    this.setState({ saving: true, error: null, bundleResult: null });
     RepositoryFetcher.saveRepoAuthors({
-      taggData,
+      taggData: payload,
       leaders,
       elementId,
       elementType,
-    }).then(result => {
+    }).then((result) => {
+      this.setState({ saving: false });
       if (result.error) {
-        // eslint-disable-next-line no-alert
-        alert(result.error);
-      } else {
-        console.log(elementType, elementId)
-        if (elementType === 'Reaction') {
-          ReviewActions.displayReviewReaction(elementId);
-        } else if (elementType === 'Sample') {
-          ReviewActions.displayReviewSample(elementId);
-        } else if (elementType === 'Collection') {
-          EmbargoActions.getEmbargoElements(elementId);
-        }
-        this.setState({ taggData: null, modalShow: false });
+        this.showError(result.error);
+        return;
       }
+      // The bundle pass rewrites the submissions and refreshes the collection metadata itself,
+      // so it runs last and keeps the modal open to report what it did.
+      if (bundle) {
+        this.applyBundleAuthors(elementId, bundle);
+        return;
+      }
+      if (elementType === 'Reaction') {
+        ReviewActions.displayReviewReaction(elementId);
+      } else if (elementType === 'Sample') {
+        ReviewActions.displayReviewSample(elementId);
+      } else if (elementType === 'Collection') {
+        EmbargoActions.getEmbargoElements(elementId);
+      }
+      this.setState({ modalShow: false });
     });
-    return true;
+  }
+
+  // The bundle's author list is only a derived union of its submissions' lists
+  // (EmbargoCol#refresh_embargo_metadata), so the collection-level save above is undone by the
+  // next refresh. Checking the box writes the list to every submission instead, which is what
+  // makes an added -- or removed -- author stick. The contributor is kept per submission the
+  // same way. Its own box never changes who it is: it applies the affiliations shown here to every
+  // submission with this contributor, and one deposited by someone else keeps its own.
+  shouldApplyToBundle() {
+    const { applyToBundle } = this.state;
+    return (
+      this.canOfferBundleApply()
+      && (applyToBundle || this.shouldApplyContributorToBundle())
+    );
+  }
+
+  shouldApplyContributorToBundle() {
+    const { applyContributorToBundle } = this.state;
+    return applyContributorToBundle && this.canApplyContributorToBundle();
+  }
+
+  // The contributor shown can be another submitter of the bundle, whose affiliations only a
+  // reviewer may change; the server refuses the rest (authorize_bundle_contributor!).
+  canApplyContributorToBundle() {
+    const contributor = this.bundleContributor();
+    if (contributor == null) return false;
+    const { currentUser } = UserStore.getState();
+    return !!currentUser?.is_reviewer || contributor.id === currentUser?.id;
+  }
+
+  // The contributor shown in the modal, or null when there is none to apply.
+  bundleContributor() {
+    const { taggData } = this.state;
+    const contributor = plainContributor(taggData);
+    if (!contributor || contributor.id == null) return null;
+    return contributor;
+  }
+
+  canOfferBundleApply() {
+    const { isEmbargo, canApplyToBundle, bundleTotal } = this.props;
+    return isEmbargo && canApplyToBundle && bundleTotal > 0;
+  }
+
+  // Only ids are sent: the server rebuilds the names, ORCIDs and affiliation labels from the user
+  // and affiliation rows, so nothing a stale browser copy holds reaches a DataCite document.
+  // A half left undefined is not sent, and stays as it is on every submission.
+  bundlePayload() {
+    const { taggData, applyToBundle } = this.state;
+    const idsOnly = (p) => ({ id: p.id, affiliationIds: p.affiliationIds });
+    return {
+      creators: applyToBundle ? taggData.creators.map(idsOnly) : undefined,
+      contributor: this.shouldApplyContributorToBundle() ? idsOnly(this.bundleContributor()) : undefined,
+    };
+  }
+
+  applyBundleAuthors(collectionId, payload) {
+    const { onBundleApplied } = this.props;
+    this.setState({ applying: true, bundleResult: null });
+    EmbargoFetcher.applyBundleAuthors(collectionId, payload).then((result) => {
+      this.setState({ applying: false, bundleResult: result }, this.scrollToTop);
+      if (result.error) return;
+      if (onBundleApplied) onBundleApplied();
+      else EmbargoActions.getEmbargoElements(collectionId);
+    });
   }
 
   loadOrcid() {
-    const taggData = this.state.taggData || this.props.taggData;
-    const { creators, contributors, author_ids } = taggData;
-    let ids = [];
-    ids.push(contributors.id);
-    ids = ids.concat(author_ids);
-    CollaboratorFetcher.loadOrcidByUserId({ ids }).then(result => {
-      const orcids = result.orcids || [];
-      const cx = findIndex(orcids, o => o.id === contributors.id);
-      if (cx > -1) {
-        contributors.ORCID = orcids[cx].orcid;
-      }
+    const { taggData } = this.state;
+    const ids = [plainContributor(taggData)?.id, ...taggData.creators.map((c) => c.id)]
+      .filter((id) => id != null);
 
-      creators.forEach((creator, idx) => {
-        const cix = findIndex(orcids, o => o.id === creator.id);
-        if (cix > -1) {
-          creators[idx].ORCID = orcids[cix].orcid;
-        }
-      });
-      taggData.creators = creators;
-      taggData.contributors = contributors;
-      this.setState({ taggData });
+    this.setState({ loadingOrcid: true });
+    const { session } = this;
+    CollaboratorFetcher.loadOrcidByUserId({ ids }).then((result) => {
+      if (!this.isCurrent(session)) return;
+      if (result.error) {
+        this.setState({ loadingOrcid: false });
+        this.showError(result.error);
+        return;
+      }
+      const orcids = new Map((result.orcids || []).map((o) => [Number(o.id), o.orcid]));
+      this.setState((prev) => ({ taggData: withOrcids(prev.taggData, orcids), loadingOrcid: false }));
     });
   }
 
-  contributor() {
-    const { countries, organizations, departments, fields } = this.state;
-    const taggData = this.state.taggData || this.props.taggData;
-    const contributors = taggData?.contributors || {};
+  showError(error) {
+    this.setState({ error }, this.scrollToTop);
+  }
 
-    // Display contributor's existing affiliations with management table
+  // Messages are shown above the lists, which may have been scrolled out of view.
+  scrollToTop() {
+    const body = this.bodyRef.current;
+    if (body && body.scrollTo) body.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  elementRef() {
+    const { element } = this.props;
+    return {
+      elementId: element.element_id || element.id,
+      elementType: element.element_type || element.elementType,
+    };
+  }
+
+  subtitle() {
+    const { isEmbargo, bundleTotal } = this.props;
+    const { taggData } = this.state;
+    const { elementId, elementType } = this.elementRef();
+    if (isEmbargo) {
+      const label = taggData.label || `Embargo_${elementId}`;
+      return bundleTotal > 0 ? `${label} · ${plural(bundleTotal, 'submission')}` : label;
+    }
+    return elementType ? `${elementType} submission` : '';
+  }
+
+  // load_affiliations answers a reviewer for anyone, anyone else only for their own profile and
+  // those of their collaborators.
+  canUseProfile(person) {
+    if (person.id == null) return false;
+    const { currentUser } = UserStore.getState();
+    if (currentUser?.is_reviewer) return true;
+    const { collaborations } = this.state;
+    return sameId(person.id, currentUser?.id) || collaborations.some((c) => sameId(c.id, person.id));
+  }
+
+  renderAffiliations(person, prefix) {
+    const {
+      taggData, fields, countries, organizations, departments, openAffForms, profileLoading,
+      profileNotes,
+    } = this.state;
+    const key = fieldKeyOf(person, prefix);
+    // A person without any affiliation gets the form right away.
+    const formOpen = openAffForms[key] ?? person.affiliationIds.length === 0;
+
     return (
-      <div className="mb-2 border-0">
-        <div className="border-bottom-0">
-          <div className="d-flex align-items-center gap-2" style={{ minHeight: '32px' }}>
-            <div className="d-flex align-items-baseline fw-bold gap-2">
-              <span>Contributor:</span>
-              <span className="fw-normal text-dark">{contributors.name}</span>
-            </div>
-            <div className="ml-3 d-flex align-items-center">
-              {orcidBadge(contributors.ORCID)}
-            </div>
-          </div>
-        </div>
-        <div>
-          <div className="p-2">
-            <h6 className="fw-bold text-secondary mb-2" style={{ fontSize: '0.9rem' }}><i className="fa fa-building-o mr-1" /> Affiliations</h6>
-            {contributorAffBody(
-              taggData,
-              contributors,
-              fields,
-              countries,
-              organizations,
-              departments,
-              this.onAddContributorAff,
-              this.onDeleteContributorAff,
-              this.handleInputChange
-            )}
-          </div>
-        </div>
-      </div>
+      <AffiliationEditor
+        person={person}
+        fieldKey={key}
+        affiliations={taggData.affiliations || {}}
+        rors={taggData.rors || {}}
+        fields={fields}
+        countries={countries}
+        organizations={organizations}
+        departments={departments}
+        formOpen={formOpen}
+        onToggleForm={(open) => this.handleToggleAffForm(key, open)}
+        onAdd={() => this.onAddAff(person, prefix)}
+        onDelete={(aid) => this.onDeleteAff(person, aid, prefix)}
+        onInputChange={this.handleInputChange}
+        onUseProfile={this.canUseProfile(person) ? () => this.onUseProfileAffs(person, prefix) : null}
+        profileLoading={!!profileLoading[key]}
+        profileNote={profileNotes[key] || null}
+      />
     );
   }
 
-  selectUsers() {
-    const { selectedAuthors, collaborations } = this.state;
-    const { isEmbargo } = this.props;
-    // eslint-disable-next-line react/destructuring-assignment
-    const taggData = this.state.taggData || this.props.taggData || {};
-    const authorIds = taggData?.author_ids || [];
+  renderContributor() {
+    const { taggData } = this.state;
+    const contributor = plainContributor(taggData);
+    if (!contributor || (contributor.id == null && !contributor.name)) return null;
 
-    const filterCol = collaborations?.filter(
-      ({ id }) => !(authorIds || []).includes(id)
+    return (
+      <Section id="repo-authors-contributor-title" icon="fa-user-circle-o" title="Contributor">
+        <PersonRow name={contributor.name} orcid={contributor.ORCID}>
+          {this.renderAffiliations(contributor, CONTRIBUTOR_PREFIX)}
+        </PersonRow>
+      </Section>
     );
+  }
 
-    const options = filterCol.map(c => ({
-      name: c.name,
-      label: c.name,
-      value: c.id,
-    }));
+  renderAuthors() {
+    const {
+      taggData, collaborations, selectedAuthor, loadingOrcid,
+    } = this.state;
+    const { creators } = taggData;
+    const contributorId = plainContributor(taggData)?.id;
+    const taken = new Set([...creators.map((c) => c.id), ...(taggData.author_ids || [])]);
+    const options = collaborations.filter(({ id }) => !taken.has(id)).map(toOption);
 
-    const btnReviewer = isEmbargo ? (
-      <span />
-    ) : (
-      <Button
-        variant="info"
-        onClick={() => this.onAddNewReviewer()}
-        disabled={!selectedAuthors}
-      >
-        <i className="fa fa-plus" />
-        Add to Reviewer List
+    const refreshOrcid = (
+      <Button variant="light" size="sm" onClick={this.loadOrcid} disabled={loadingOrcid}>
+        <i className={`fa fa-refresh me-1${loadingOrcid ? ' fa-spin' : ''}`} aria-hidden="true" />
+        Refresh ORCID iDs
       </Button>
     );
 
     return (
-      <>
-        <div className="d-flex align-items-center flex-wrap gap-2 p-3">
-          <div className="font-weight-bold text-nowrap">My Collaborators:</div>
-          <div style={{ flex: '1', minWidth: '250px' }}>
-            <Select
-              searchable
-              placeholder="Select an author from my collaboration"
-              backspaceRemoves
-              value={selectedAuthors}
-              defaultValue={selectedAuthors}
-              valueKey="value"
-              labelKey="label"
-              matchProp="name"
-              options={options}
-              onChange={this.handleSelectAuthors}
-            />
-          </div>
-          <div className="d-flex">
-            <Button
-              variant="success"
-              onClick={() => this.onAddNewAuthor()}
-              disabled={!selectedAuthors}
-              className="font-weight-bold shadow-sm py-1"
-            >
-              <i className="fa fa-plus mr-1" />
-              Add Author
-            </Button>
-            {btnReviewer}
-          </div>
-        </div>
-      </>
-    );
-  }
-
-  renderBehalfAsAuthor() {
-    const taggData = this.state.taggData || this.props.taggData || {};
-    const creators = taggData?.creators || [];
-    const authorCount = creators.length;
-
-    return (
-      <Form.Check
-        ref={ref => {
-          this.refBehalfAsAuthor = ref;
-        }}
-        type="checkbox"
-        id="behalf-checkbox"
-        className="font-weight-bold text-primary mb-0"
-        label={`I am contributing on behalf of the author${authorCount > 0 ? 's' : ''}`}
-      />
+      <Section
+        id="repo-authors-authors-title"
+        icon="fa-users"
+        title="Authors"
+        count={creators.length}
+        actions={refreshOrcid}
+      >
+        <CollaboratorPicker
+          inputId="repo-authors-add-author"
+          options={options}
+          value={selectedAuthor}
+          onChange={(option) => this.setState({ selectedAuthor: option })}
+          onAdd={this.onAddNewAuthor}
+          addLabel="Add author"
+        />
+        {creators.length > 0 ? creators.map((creator) => (
+          <PersonRow
+            key={creator.rowKey}
+            name={creator.name}
+            orcid={creator.ORCID}
+            tag={creator.id != null && creator.id === contributorId ? 'Contributor' : null}
+            onRemove={() => this.handleDeleteAuthor(creator)}
+            removeLabel={`Remove ${creator.name} from the authors`}
+          >
+            {this.renderAffiliations(creator, '')}
+          </PersonRow>
+        )) : (
+          <EmptyState>No authors yet. Add one from your collaborators above.</EmptyState>
+        )}
+      </Section>
     );
   }
 
   renderLeaders() {
     const { isEmbargo } = this.props;
-    const leaders = this.state.leaders || this.props.leaders;
-    if (isEmbargo) {
-      return '';
-    }
+    if (isEmbargo) return null;
 
-    const listLeaders = leaders?.map(leader => (
-      <ListGroup.Item key={`leader_${uuid.v1()}`} className="d-flex align-items-center border-left-0 border-right-0 py-1">
-        <div style={{ marginRight: '15px' }}>
-          <DeleteConfirmBtn
-            label={leader.name}
-            onClickYes={() => this.handleDeleteLeader(leader)}
-          />
-        </div>
-        <div className="flex-grow-1 font-weight-bold">
-          {leader.name}
-        </div>
-      </ListGroup.Item>
-    ));
+    const { leaders, collaborations, selectedReviewer } = this.state;
+    // Only collaborators with an account can review; onSave refuses the rest.
+    const options = collaborations
+      .filter(({ id, type }) => type !== 'Collaborator' && !leaders.some((l) => l.id === id))
+      .map(toOption);
 
     return (
-      <Card className="mb-2 shadow-sm border-0">
-        <Card.Header className="bg-info text-white d-flex align-items-center py-2 gap-2">
-          <div className="font-weight-bold"><i className="fa fa-gavel mr-2" /> Group Leads & Additional Reviewers</div>
-          <Badge bg="light" className="text-primary rounded-pill">{leaders?.length || 0}</Badge>
-        </Card.Header>
-        <Card.Body className="p-0">
-          {leaders && leaders.length > 0 ? (
-            <ListGroup variant="flush">
-              {listLeaders}
-            </ListGroup>
-          ) : (
-            <div className="p-3 text-center text-muted font-italic">
-              No additional reviewers assigned
-            </div>
-          )}
-        </Card.Body>
-      </Card>
+      <Section
+        id="repo-authors-reviewers-title"
+        icon="fa-gavel"
+        title="Group leads & additional reviewers"
+        count={leaders.length}
+      >
+        <CollaboratorPicker
+          inputId="repo-authors-add-reviewer"
+          options={options}
+          value={selectedReviewer}
+          onChange={(option) => this.setState({ selectedReviewer: option })}
+          onAdd={this.onAddNewReviewer}
+          addLabel="Add reviewer"
+          hint="Only collaborators with a Chemotion account can be added as reviewers."
+        />
+        {leaders.length > 0 ? leaders.map((leader, index) => (
+          <PersonRow
+            key={`leader_${leader.id}`}
+            name={leader.name}
+            onRemove={() => this.handleDeleteLeader(index)}
+            removeLabel={`Remove ${leader.name} from the reviewers`}
+          />
+        )) : (
+          <EmptyState>No additional reviewers assigned.</EmptyState>
+        )}
+      </Section>
     );
   }
 
-  renderAuthors() {
-    const { countries, organizations, departments, fields } = this.state;
-    // eslint-disable-next-line react/destructuring-assignment
-    const taggData = this.state.taggData || this.props.taggData;
-    const creators = taggData?.creators || [];
-
-    const listAuthors = creators.map((creator, index) => (
-      <ListGroup.Item key={`auth_${uuid.v1()}`} className="border-left-0 border-right-0 py-2 px-3" variant={index % 2 === 0 ? "light" : null}>
-        <div className="d-flex align-items-start">
-          <div className="pt-1" style={{ marginRight: '10px' }}>
-            <DeleteConfirmBtn
-              label={creator.name}
-              onClickYes={() => this.handleDeleteAuthor(creator)}
-            />
-          </div>
-
-          <div className="d-flex flex-column flex-grow-1" style={{ minWidth: 0 }}>
-            <div className="d-flex flex-wrap align-items-center mb-1" style={{ gap: '10px' }}>
-              <h6 className="mb-0 font-weight-bold text-dark">{creator.name}</h6>
-              {orcidBadge(creator.ORCID)}
-            </div>
-
-            <div className="w-100 pl-2 mt-1 border-start border-5 border-success">
-              {affbody(
-                taggData,
-                creator,
-                fields,
-                countries,
-                organizations,
-                departments,
-                this.onAddAff,
-                this.onDeleteAff,
-                this.handleInputChange
-              )}
-            </div>
-          </div>
-        </div>
-      </ListGroup.Item>
-    ));
+  renderBehalfAsAuthor() {
+    const { taggData, behalfConfirmed, behalfError } = this.state;
+    const authorCount = taggData.creators.length;
+    if (authorCount === 0) return null;
 
     return (
-      <Card className="mb-2 shadow-sm border-0">
-        <Card.Header className="bg-info text-white d-flex align-items-center py-2 gap-2">
-            Author List <Badge bg="light" className="text-primary rounded-pill ml-2">{creators.length}</Badge>
-          <Button variant="light" size="sm" className="font-weight-bold shadow-sm py-0 px-2" onClick={() => this.loadOrcid()}>
-            <i className="fa fa-refresh mr-1" /> Refresh Author ORCID
-          </Button>
-        </Card.Header>
-        <Card.Body className="p-0" style={{ maxHeight: '350px', overflowY: 'auto' }}>
-          {this.selectUsers()}
-          {creators.length > 0 ? (
-            <ListGroup variant="flush">
-              {listAuthors}
-            </ListGroup>
-          ) : (
-            <div className="p-3 text-center text-muted font-italic">
-              No authors added yet. Add an author using your collaborations above.
-            </div>
-          )}
-        </Card.Body>
-      </Card>
+      <Form.Check
+        type="checkbox"
+        id="behalf-checkbox"
+        checked={behalfConfirmed}
+        isInvalid={behalfError && !behalfConfirmed}
+        feedback="Please confirm this before saving."
+        feedbackType="invalid"
+        onChange={(ev) => this.setState({ behalfConfirmed: ev.target.checked, behalfError: false })}
+        label={`I am contributing on behalf of the author${authorCount === 1 ? '' : 's'}`}
+      />
+    );
+  }
+
+  renderApplyToBundle() {
+    const { bundleTotal } = this.props;
+    const { applyToBundle } = this.state;
+    if (!this.canOfferBundleApply()) return null;
+
+    const contributorLocked = !this.canApplyContributorToBundle();
+    const othersContributor = contributorLocked && this.bundleContributor() != null;
+    return (
+      <fieldset className="repo-authors-bundle">
+        <legend>{`Apply to all ${plural(bundleTotal, 'submission')} in this embargo`}</legend>
+        <Form.Check
+          type="checkbox"
+          id="apply-to-bundle-checkbox"
+          checked={applyToBundle}
+          onChange={(ev) => this.setState({ applyToBundle: ev.target.checked })}
+          label="Replace their author list"
+        />
+        <Form.Check
+          type="checkbox"
+          id="apply-contributor-to-bundle-checkbox"
+          checked={this.shouldApplyContributorToBundle()}
+          disabled={contributorLocked}
+          onChange={(ev) => this.setState({ applyContributorToBundle: ev.target.checked })}
+          label="Replace the contributor's affiliations"
+        />
+        {othersContributor && (
+          <div className="repo-authors-bundle__note">
+            Only a reviewer can change the affiliations of another contributor.
+          </div>
+        )}
+      </fieldset>
+    );
+  }
+
+  renderMessages() {
+    const { error, bundleResult } = this.state;
+    return (
+      <>
+        {error && (
+          <Alert variant="danger" className="mb-0" dismissible onClose={() => this.setState({ error: null })}>
+            {error}
+          </Alert>
+        )}
+        {bundleResult && this.renderBundleResult()}
+      </>
+    );
+  }
+
+  renderBundleResult() {
+    const { bundleResult } = this.state;
+    if (bundleResult.error) {
+      return <Alert variant="danger" className="mb-0">{bundleResult.error}</Alert>;
+    }
+
+    const skipped = bundleResult.skipped || [];
+    const keptContributor = bundleResult.kept_contributor || [];
+    const warn = skipped.length > 0 || keptContributor.length > 0;
+    return (
+      <Alert variant={warn ? 'warning' : 'success'} className="mb-0">
+        <div>{bundleResult.message}</div>
+        {skipped.length > 0 && (
+          <div className="mt-2 small">
+            Left untouched because their DOI metadata is already being registered:
+            <ul className="mb-0">
+              {skipped.map((el) => (
+                <li key={`skipped_${el.type}_${el.id}`}>
+                  {el.type} {el.title || el.id} ({el.state})
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {keptContributor.length > 0 && (
+          <div className="mt-2 small">
+            Their contributor is not the one shown here, so it was left as is:
+            <ul className="mb-0">
+              {keptContributor.map((el) => (
+                <li key={`kept_${el.type}_${el.id}`}>
+                  {el.type} {el.title || el.id}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </Alert>
     );
   }
 
@@ -886,23 +861,14 @@ export default class RepoReviewAuthorsModal extends React.Component {
     const { disabled, isEmbargo, compact } = this.props;
 
     let btn = (
-      <Button
-        variant="light"
-        size="xsm"
-        onClick={() => this.setState({ modalShow: true })}
-      >
+      <Button variant="light" size="xsm" onClick={this.handleOpen}>
         <i className="fa fa-users" />
         {!compact && <>&nbsp;Authors & Reviewers</>}
       </Button>
     );
     if (isEmbargo || disabled === true) {
       btn = (
-        <Button
-          disabled={disabled}
-          size="sm"
-          variant="light"
-          onClick={() => this.setState({ modalShow: true })}
-        >
+        <Button disabled={disabled} size="sm" variant="light" onClick={this.handleOpen}>
           <i className="fa fa-users" aria-hidden="true" />
           {!compact && ' Authors & Reviewers'}
         </Button>
@@ -911,69 +877,83 @@ export default class RepoReviewAuthorsModal extends React.Component {
     return (
       <OverlayTrigger
         placement="top"
-        overlay={
-          <Tooltip id="tt_metadata">Add/Remove Authors & Reviewers</Tooltip>
-        }
+        overlay={<Tooltip id="tt_metadata">Add/Remove Authors & Reviewers</Tooltip>}
       >
         {btn}
       </OverlayTrigger>
     );
   }
 
-  renderButtons() {
+  renderFooter() {
+    const { bundleResult } = this.state;
+    const busy = this.isBusy();
+    // Once the bundle pass went through, everything shown is saved and there is nothing to cancel.
+    const done = bundleResult && !bundleResult.error;
+
     return (
-      <>
-        <Button variant="secondary" onClick={() => this.handleClose()}>
-          Close
-        </Button>
-        <Button variant="primary" onClick={() => this.onSave()}>
-          Save Changes
-        </Button>
-      </>
+      <Modal.Footer className="repo-authors-footer">
+        <div className="repo-authors-footer__options">
+          {this.renderBehalfAsAuthor()}
+          {this.renderApplyToBundle()}
+        </div>
+        <div className="repo-authors-footer__actions">
+          <Button variant="light" disabled={busy} onClick={this.handleClose}>
+            {done ? 'Close' : 'Cancel'}
+          </Button>
+          <Button variant="primary" disabled={busy} onClick={this.onSave}>
+            {busy && <i className="fa fa-spinner fa-spin me-1" aria-hidden="true" />}
+            {busy ? 'Saving…' : 'Save changes'}
+          </Button>
+        </div>
+      </Modal.Footer>
     );
   }
 
   render() {
-    const { modalShow } = this.state;
-    const { schemeOnly } = this.props;
-    if (schemeOnly === true) {
-      return '';
-    }
-
+    const { modalShow, taggData } = this.state;
     const { currentUser } = UserStore.getState();
     if (currentUser?.type === RepoConst.U_TYPE.ANONYMOUS) {
       return '';
     }
 
+    const busy = this.isBusy();
+    const subtitle = taggData ? this.subtitle() : '';
+
     return (
       <>
-        {/* Add global CSS styles for affiliation fields to ensure consistent width */}
-        <style>{affFieldStyles}</style>
         {this.renderButton()}
         <Modal
           show={modalShow}
           onHide={this.handleClose}
-          dialogClassName="author-modal-dialog"
+          onExited={this.handleExited}
+          className="repo-authors-modal"
           size="xl"
           centered
+          scrollable
           backdrop="static"
+          keyboard={!busy}
+          aria-labelledby="repo-authors-modal-title"
         >
-          <Modal.Header closeButton>
-            <Modal.Title>
-              <i className="fa fa-users" style={{ marginRight: '10px' }} /> Authors & Reviewers
-            </Modal.Title>
-          </Modal.Header>
-          <Modal.Body className="bg-light pt-3" style={{ maxHeight: '80vh', overflowY: 'auto' }}>
-            <div className="container-fluid p-0">
-              {this.contributor()}
-              {this.renderAuthors()}
-              {this.renderLeaders()}
+          <Modal.Header closeButton={!busy}>
+            <div className="repo-authors-modal__heading">
+              <Modal.Title id="repo-authors-modal-title">
+                <i className="fa fa-users me-2" aria-hidden="true" />
+                Authors & Reviewers
+              </Modal.Title>
+              {subtitle && <div className="repo-authors-modal__subtitle">{subtitle}</div>}
             </div>
-          </Modal.Body>
-          <Modal.Footer className="bg-light py-1 justify-content-start">
-            {this.renderButtons()}
-            {this.renderBehalfAsAuthor()}
-          </Modal.Footer>
+          </Modal.Header>
+          {taggData && (
+            <>
+              <Modal.Body ref={this.bodyRef}>
+                {this.renderMessages()}
+                {this.renderContributor()}
+                {this.renderAuthors()}
+                {this.renderLeaders()}
+              </Modal.Body>
+              {this.renderFooter()}
+            </>
+          )}
         </Modal>
       </>
     );
@@ -985,17 +965,23 @@ RepoReviewAuthorsModal.propTypes = {
   leaders: PropTypes.array,
   disabled: PropTypes.bool,
   isEmbargo: PropTypes.bool,
-  schemeOnly: PropTypes.bool,
   taggData: PropTypes.object,
   compact: PropTypes.bool,
+  // Embargo only: how many submissions the bundle holds, whether this user may rewrite them,
+  // and what to refresh once they have been.
+  bundleTotal: PropTypes.number,
+  canApplyToBundle: PropTypes.bool,
+  onBundleApplied: PropTypes.func,
 };
 
 RepoReviewAuthorsModal.defaultProps = {
   element: {},
   taggData: {},
   leaders: [],
-  schemeOnly: false,
   isEmbargo: false,
   disabled: false,
   compact: false,
+  bundleTotal: 0,
+  canApplyToBundle: false,
+  onBundleApplied: null,
 };

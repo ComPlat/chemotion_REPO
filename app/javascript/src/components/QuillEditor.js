@@ -33,6 +33,15 @@ const toolbarOptions = [
   // ['clean'],
 ];
 
+// The Quill format each toolbar entry edits. specialCharacters is dropped: it is
+// a handler that inserts text, not a format. Quill discards any format missing
+// from this list, so it has to track the toolbar.
+const formatNames = groups => [...new Set(
+  groups.flatMap(group => group.map(entry => (
+    typeof entry === 'string' ? entry : Object.getOwnPropertyNames(entry)[0]
+  )))
+)].filter(name => name !== 'specialCharacters');
+
 // Keyboard shortcut tooltips for toolbar buttons
 const shortcutTooltips = {
   bold: 'Bold (Ctrl+B)',
@@ -48,6 +57,13 @@ const shortcutTooltips = {
   },
   header: 'Heading',
   specialCharacters: 'Special Characters (Ω)',
+  link: 'Insert Link',
+  align: {
+    '': 'Align Left',
+    center: 'Align Center',
+    right: 'Align Right',
+    justify: 'Justify',
+  },
 };
 
 export default class QuillEditor extends React.Component {
@@ -175,7 +191,7 @@ export default class QuillEditor extends React.Component {
             }
           }
         },
-        formats: ['bold', 'italic', 'underline', 'header', 'script', 'list', 'indent'],
+        formats: formatNames(this.toolbarGroups()),
         theme: this.theme,
         readOnly: this.readOnly,
       };
@@ -217,16 +233,23 @@ export default class QuillEditor extends React.Component {
     const tooltip = shortcutTooltips[elementName];
     if (typeof tooltip === 'string') {
       return tooltip;
-    } else if (typeof tooltip === 'object' && elementValue) {
+    } else if (typeof tooltip === 'object' && elementValue !== undefined) {
+      // '' is a real value here: it is how Quill spells align-left
       return tooltip[elementValue] || '';
     }
     return '';
   }
 
+  // Callers add format groups the shared toolbar does not carry by default,
+  // e.g. the newsroom and how-to editors ask for link and alignment.
+  toolbarGroups() {
+    return [...toolbarOptions, ...(this.props.extraToolbarOptions || [])];
+  }
+
   renderQuillToolbarGroup() {
     if (this.theme !== 'snow') return (<span />);
 
-    const quillToolbar = toolbarOptions.map((formatGroup, index) => {
+    const quillToolbar = this.toolbarGroups().map((formatGroup, index) => {
       const groupElement = formatGroup.map((element) => {
         if (typeof element === 'string') {
           const tooltip = this.getTooltip(element);
@@ -416,6 +439,7 @@ QuillEditor.propTypes = {
   customToolbar: PropTypes.oneOfType([PropTypes.object, PropTypes.string]),
   toolbarSymbol: PropTypes.array,
   toolbarDropdown: PropTypes.arrayOf(PropTypes.object),
+  extraToolbarOptions: PropTypes.arrayOf(PropTypes.array),
   theme: PropTypes.string,
   height: PropTypes.string,
   disabled: PropTypes.bool,
@@ -427,6 +451,7 @@ QuillEditor.defaultProps = {
   customToolbar: '',
   toolbarSymbol: [],
   toolbarDropdown: [],
+  extraToolbarOptions: [],
   theme: 'snow',
   height: '230px',
   disabled: false,

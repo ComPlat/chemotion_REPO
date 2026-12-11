@@ -357,6 +357,62 @@ describe('SpectraHelper', () => {
         expect(cleanedNMRiumData).toEqual(expectedNmriumData);
       });
     });
+
+    // nmrium-core restores a spectrum only from the document-level `data.source`. Dropping
+    // `data` or `info` without one leaves its source-less branch nothing to read, and it
+    // crashes on `xIsEquallySpaced(spectrum.data)`.
+    describe('when the spectrum carries its own data', () => {
+      const spectrumData = { x: [1.0, 2.0, 3.0], re: [1.0, 2.0, 3.0] };
+
+      it('keeps data when the document has no source to restore it from', () => {
+        const nmriumData = {
+          data: { spectra: [{ info: { dimension: 1 }, source: { jcampURL: null }, data: spectrumData }] },
+        };
+        const cleanedNMRiumData = cleaningNMRiumData(nmriumData);
+        expect(cleanedNMRiumData.data.spectra[0].data).toEqual(spectrumData);
+      });
+
+      it('keeps data when only a sourceSelector is present', () => {
+        const nmriumData = {
+          data: { spectra: [{ info: { dimension: 1 }, sourceSelector: { files: [] }, data: spectrumData }] },
+        };
+        const cleanedNMRiumData = cleaningNMRiumData(nmriumData);
+        expect(cleanedNMRiumData.data.spectra[0].data).toEqual(spectrumData);
+      });
+
+      it('keeps info of a 2D spectrum when the document has no source', () => {
+        const nmriumData = {
+          data: { spectra: [{ info: { dimension: 2, name: 'HSQC' }, source: { jcampURL: null }, data: spectrumData }] },
+        };
+        const cleanedNMRiumData = cleaningNMRiumData(nmriumData);
+        expect(cleanedNMRiumData.data.spectra[0].info).toEqual({ dimension: 2, name: 'HSQC' });
+        expect(cleanedNMRiumData.data.spectra[0].data).toEqual(spectrumData);
+      });
+
+      it('drops data when the document has a source to restore it from', () => {
+        const nmriumData = {
+          data: {
+            source: { entries: [{ relativePath: '/spectrum.jdx', baseURL: 'http://localhost' }] },
+            spectra: [{ info: { dimension: 1 }, sourceSelector: { files: ['/spectrum.jdx'] }, data: spectrumData }],
+          },
+        };
+        const cleanedNMRiumData = cleaningNMRiumData(nmriumData);
+        expect(cleanedNMRiumData.data.spectra[0].data).toEqual(undefined);
+      });
+
+      it('strips info of a 2D spectrum into display.name when the document has a source', () => {
+        const nmriumData = {
+          data: {
+            source: { entries: [{ relativePath: '/file.zip', baseURL: 'http://localhost' }] },
+            spectra: [{ info: { dimension: 2, name: 'HSQC' }, data: spectrumData }],
+          },
+        };
+        const cleanedNMRiumData = cleaningNMRiumData(nmriumData);
+        const [spectrum] = cleanedNMRiumData.data.spectra;
+        expect(spectrum.info).toEqual(undefined);
+        expect(spectrum.display).toEqual({ name: 'HSQC' });
+      });
+    });
   });
 
   describe('.inlineNotation()', () => {

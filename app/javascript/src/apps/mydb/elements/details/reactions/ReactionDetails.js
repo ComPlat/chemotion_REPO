@@ -1243,7 +1243,6 @@ export default class ReactionDetails extends Component {
 
     const isFullScreen = this.props.isListCollapsed;
 
-    /// <Panel.Heading>{this.reactionHeader(reaction)}{validationBlock}</Panel.Heading> TO DO for Chemotion Repository
     return (
       <ElementDetailCard
         element={reaction}
@@ -1259,11 +1258,12 @@ export default class ReactionDetails extends Component {
         showPrintCode
         showCalendar
       >
-  <Row>
+  {validationBlock}
+  <Row className="mx-0">
     <Col md={isFullScreen && this.state.commentScreen ? 6 : 12}>
       <div className={isFullScreen ? 'full' : 'base'}>
         <ReactionSchemeGraphic
-          key={`reaction-graphic-${reaction.id}-${this.state.reactionSvgVersion || 0}`}
+          key={`reaction-graphic-${reaction.id}`}
           reaction={reaction}
           onToggleLabel={(materialId, isSbmm) => {
             reaction.toggleShowLabelForSample(materialId, isSbmm);
@@ -1323,7 +1323,7 @@ export default class ReactionDetails extends Component {
             {
               isFullScreen && this.state.commentScreen ?
                 <Col md={6}>
-                  <div className={isFullScreen ? 'full' : 'base'}>
+                  <div className={`${isFullScreen ? 'full' : 'base'} repo-comment-pane`}>
                     <ReactionDetailsRepoComment reactionId={reaction.id} />
                   </div>
                 </Col>
@@ -1333,13 +1333,17 @@ export default class ReactionDetails extends Component {
 
   </Row>
 
-          <PublishReactionModal
-              show={showPublishReactionModal}
-              reaction={cloneDeep(reaction)}
-              onHide={this.handlePublishReactionModal}
-              onPublishRefreshClose={this.forcePublishRefreshClose}
-              onHandleAnalysesCheck={this.handleModalAnalysesCheck}
-          />
+          {
+            showPublishReactionModal && (
+              <PublishReactionModal
+                show={showPublishReactionModal}
+                reaction={cloneDeep(reaction)}
+                onHide={this.handlePublishReactionModal}
+                onPublishRefreshClose={this.forcePublishRefreshClose}
+                onHandleAnalysesCheck={this.handleModalAnalysesCheck}
+              />
+            )
+          }
           <CommentModal element={reaction} />
       </ElementDetailCard>
     );

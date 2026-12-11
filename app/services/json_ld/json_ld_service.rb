@@ -5,22 +5,24 @@ require 'zip'
 
 module JsonLd
   class JsonLdService < BaseJsonLdService
+    # JSON-LD written to the payload ahead of the attachments: the analysis kinds
+    # each file is limited to, and how the README describes it.
+    METADATA_FILES = {
+      'data/publication-metadata.json' => { kinds: nil, description: 'JSON-LD metadata for the publication' },
+      'data/nmr-metadata.json' => { kinds: ['NMR'], description: 'JSON-LD metadata for the NMR analyses' },
+      'data/ms-metadata.json' => { kinds: ['MS'], description: 'JSON-LD metadata for the MS analyses' },
+    }.freeze
+
     def initialize
     end
 
     # Generate publication data package with JSON-LD and attachments as zip
     def generate_data(publication)
-      # Generate JSON-LD using existing service
       service = JsonLd::PublicationJsonLdService.new(publication)
-      json_ld = service.generate
-      nmr_json_ld = service.generate(kinds: ['NMR'])
-      ms_json_ld = service.generate(kinds: ['MS'])
-
-      # Get attachments for the publication's element
+      metadata = METADATA_FILES.transform_values { |file| service.generate(kinds: file[:kinds]) }
       attachments = get_publication_attachments(publication)
 
-      # Create BagIt-compliant zip
-      create_bagit_zip(publication, json_ld, nmr_json_ld, ms_json_ld, attachments)
+      create_bagit_zip(publication, metadata, attachments)
     end
 
     private
@@ -114,7 +116,7 @@ module JsonLd
       end
     end
 
-    def create_bagit_zip(publication, json_ld, nmr_json_ld, ms_json_ld, attachments)
+    def create_bagit_zip(publication, metadata, attachments)
       Zip::OutputStream.write_buffer do |zip|
         bag_files = []
 
@@ -123,67 +125,30 @@ module JsonLd
         bagit_declaration = "BagIt-Version: 1.0\nTag-File-Character-Encoding: UTF-8\n"
         zip.write bagit_declaration
 
-        # Add JSON-LD file to data directory
-        json_ld_content = JSON.pretty_generate(json_ld)
-        zip.put_next_entry 'data/publication-metadata.json'
-        zip.write json_ld_content
-        bag_files << {
-          path: 'data/publication-metadata.json',
-          content: json_ld_content
-        }
+        # RO-Crate 1.2 descriptor at archive root (coexists with BagIt).
+        # RO-Crate requires the descriptor at the crate root, while BagIt
+        # (RFC 8493) allows only payload files under data/ in manifest-md5.txt
+        # and Payload-Oxum. It is therefore a BagIt *tag* file: tracked in
+        # tagmanifest-md5.txt, deliberately kept out of bag_files.
+        ro_crate_content = JSON.pretty_generate(
+          JsonLd::RoCrateService.new(publication).generate(attachments: attachments),
+        )
+        zip.put_next_entry 'ro-crate-metadata.json'
+        zip.write ro_crate_content
+        tag_files = [{ path: 'ro-crate-metadata.json', content: ro_crate_content }]
 
-        # Add NMR JSON-LD file to data directory
-        nmr_json_ld_content = JSON.pretty_generate(nmr_json_ld)
-        zip.put_next_entry 'data/nmr-metadata.json'
-        zip.write nmr_json_ld_content
-        bag_files << {
-          path: 'data/nmr-metadata.json',
-          content: nmr_json_ld_content
-        }
+        metadata.each { |path, json| add_payload_file(zip, bag_files, path, JSON.pretty_generate(json)) }
+        attachment_paths = add_attachments(zip, bag_files, attachments)
 
-        # Add MS JSON-LD file to data directory
-        ms_json_ld_content = JSON.pretty_generate(ms_json_ld)
-        zip.put_next_entry 'data/ms-metadata.json'
-        zip.write ms_json_ld_content
-        bag_files << {
-          path: 'data/ms-metadata.json',
-          content: ms_json_ld_content
-        }
-
-        # Add attachments to data directory organized by sample or reaction, then analysis, then dataset
-        if attachments.any?
-          attachments.each do |attachment_info|
-            begin
-              attachment = attachment_info[:attachment]
-              sample_id = attachment_info[:sample_id]
-              reaction_id = attachment_info[:reaction_id]
-              analysis_id = attachment_info[:analysis_id]
-              dataset_id = attachment_info[:dataset_id]
-
-              next unless attachment&.filename
-
-              attachment_content = attachment.read_file
-              safe_filename = attachment.filename.gsub(/[^\w\-_\.]/, '_')
-
-              # Determine path based on whether it's a reaction or sample
-              if reaction_id
-                attachment_path = "data/reaction_#{reaction_id}/analysis_#{analysis_id}/dataset_#{dataset_id}/#{safe_filename}"
-              else
-                attachment_path = "data/sample_#{sample_id}/analysis_#{analysis_id}/dataset_#{dataset_id}/#{safe_filename}"
-              end
-
-              zip.put_next_entry attachment_path
-              zip.write attachment_content
-              bag_files << {
-                path: attachment_path,
-                content: attachment_content
-              }
-            rescue => e
-              Rails.logger.error "Failed to add attachment #{attachment&.filename || 'unknown'}: #{e.message}"
-              # Continue with other attachments
-            end
-          end
-        end
+        # README is payload too, so it must be added before the manifest and
+        # bag-info are written — bag-info previously reported a Payload-Oxum
+        # that omitted it, which fails BagIt validation on its own.
+        readme = JsonLd::BagReadme.new(
+          publication,
+          metadata_descriptions: METADATA_FILES.transform_values { |file| file[:description] },
+          attachment_paths: attachment_paths,
+        )
+        add_payload_file(zip, bag_files, 'data/README.txt', readme.to_s)
 
         # Generate manifest-md5.txt
         generate_bagit_manifest(zip, bag_files)
@@ -191,12 +156,35 @@ module JsonLd
         # Generate bag-info.txt
         generate_bagit_info(zip, publication, bag_files)
 
-        # Add README
-        add_bagit_readme(zip, publication, attachments, bag_files)
-
-        # Update manifest with README
-        generate_bagit_manifest(zip, bag_files)
+        # Tag files (non-payload) get their own manifest per RFC 8493 2.2.1
+        generate_bagit_tagmanifest(zip, tag_files)
       end
+    end
+
+    def add_payload_file(zip, bag_files, path, content)
+      zip.put_next_entry path
+      zip.write content
+      bag_files << { path: path, content: content }
+    end
+
+    # Returns the paths of the attachments that made it into the archive; one
+    # that cannot be read is logged and left out rather than failing the package.
+    def add_attachments(zip, bag_files, attachments)
+      JsonLd::AttachmentPath.assign(attachments).filter_map do |info, path|
+        add_payload_file(zip, bag_files, path, info[:attachment].read_file)
+        path
+      rescue StandardError => e
+        Rails.logger.error "Failed to add attachment #{info[:attachment].filename}: #{e.message}"
+        nil
+      end
+    end
+
+    def generate_bagit_tagmanifest(zip, tag_files)
+      return if tag_files.blank?
+
+      zip.put_next_entry 'tagmanifest-md5.txt'
+      manifest = tag_files.map { |file| "#{Digest::MD5.hexdigest(file[:content])}  #{file[:path]}" }
+      zip.write("#{manifest.join("\n")}\n")
     end
 
     def generate_bagit_manifest(zip, bag_files)
@@ -222,81 +210,6 @@ module JsonLd
         Internal-Sender-Description: Publication ID #{publication.id} (#{publication.element_type})
       BAGINFO
       zip.write bag_info
-    end
-
-    def add_bagit_readme(zip, publication, attachments, bag_files)
-      # Group attachments by sample and reaction for summary
-      attachments_by_sample = attachments.select { |att| att[:sample_id] }.group_by { |att| att[:sample_id] }
-      attachments_by_reaction = attachments.select { |att| att[:reaction_id] }.group_by { |att| att[:reaction_id] }
-
-      readme_content = <<~README
-        Publication Data Package (BagIt Format)
-        ======================================
-
-        This is a BagIt-compliant data package containing:
-        - publication-metadata.jsonld: JSON-LD metadata for the publication
-        #{attachments.any? ? generate_attachment_summary(attachments_by_sample, attachments_by_reaction) : "- No attachment files"}
-
-        Publication Details:
-        - Publication ID: #{publication.id}
-        - Element Type: #{publication.element_type}
-        - Element ID: #{publication.element_id}
-        - Generated: #{Time.current.iso8601}
-        - Source: Chemotion Repository
-
-        BagIt Structure:
-        - bagit.txt: BagIt declaration
-        - manifest-md5.txt: MD5 checksums for payload files
-        - bag-info.txt: Bag metadata
-        - data/: Payload directory containing actual data files
-          - publication-metadata.jsonld: Main metadata file
-          #{attachments.any? ? "- sample_*/reaction_*/: Folders organized by sample/reaction ID containing analysis and dataset attachments" : ""}
-
-        For more information about BagIt format, see: https://tools.ietf.org/html/rfc8493
-      README
-
-      zip.put_next_entry 'data/README.txt'
-      zip.write readme_content
-      bag_files << {
-        path: 'data/README.txt',
-        content: readme_content
-      }
-    end
-
-    def generate_attachment_summary(attachments_by_sample, attachments_by_reaction)
-      summary = ""
-
-      if attachments_by_sample.any?
-        summary += "- Samples with attachments:\n"
-        attachments_by_sample.each do |sample_id, sample_attachments|
-          analyses_by_id = sample_attachments.group_by { |att| att[:analysis_id] }
-          total_files = sample_attachments.count
-          summary += "  - sample_#{sample_id}/: #{analyses_by_id.keys.count} analysis(es) with #{total_files} file(s)\n"
-
-          analyses_by_id.each do |analysis_id, analysis_attachments|
-            datasets_count = analysis_attachments.group_by { |att| att[:dataset_id] }.keys.count
-            files_count = analysis_attachments.count
-            summary += "    - analysis_#{analysis_id}/: #{datasets_count} dataset(s) with #{files_count} file(s)\n"
-          end
-        end
-      end
-
-      if attachments_by_reaction.any?
-        summary += "- Reactions with attachments:\n"
-        attachments_by_reaction.each do |reaction_id, reaction_attachments|
-          analyses_by_id = reaction_attachments.group_by { |att| att[:analysis_id] }
-          total_files = reaction_attachments.count
-          summary += "  - reaction_#{reaction_id}/: #{analyses_by_id.keys.count} analysis(es) with #{total_files} file(s)\n"
-
-          analyses_by_id.each do |analysis_id, analysis_attachments|
-            datasets_count = analysis_attachments.group_by { |att| att[:dataset_id] }.keys.count
-            files_count = analysis_attachments.count
-            summary += "    - analysis_#{analysis_id}/: #{datasets_count} dataset(s) with #{files_count} file(s)\n"
-          end
-        end
-      end
-
-      summary
     end
   end
 end

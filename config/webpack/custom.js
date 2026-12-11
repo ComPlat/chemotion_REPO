@@ -14,14 +14,12 @@ module.exports = {
     },
   },
   plugins: [
+    // SENTRY_FRONTEND_DSN / SENTRY_FRONTEND_SAMPLE_RATE used to be baked in
+    // here. They never worked: bin/shakapacker does not load dotenv, so .env
+    // reaches Ruby but not the build, and both baked as undefined. They are
+    // injected at request time by application.haml instead.
     new webpack.DefinePlugin({
       'process.version': JSON.stringify(process.version),
-      'process.env.SENTRY_FRONTEND_DSN': JSON.stringify(
-        process.env.SENTRY_FRONTEND_DSN
-      ),
-      'process.env.SENTRY_FRONTEND_SAMPLE_RATE': JSON.stringify(
-        process.env.SENTRY_FRONTEND_SAMPLE_RATE
-      ),
     }),
     new webpack.ProvidePlugin({
       process: 'process/browser',

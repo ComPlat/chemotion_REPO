@@ -2,6 +2,10 @@ require 'moneta'
 
 module Chemotion
   class ArticleAPI < Grape::API
+    # Each editor type names a folder under public/, so it must never reach
+    # File.join straight from the request.
+    EDITOR_TYPES = %w[newsroom howto].freeze
+
     namespace :public do
       namespace :article_init do
         get do
@@ -13,6 +17,12 @@ module Chemotion
     resource :articles do
 
       helpers do
+        def editor?(editor_type)
+          return current_user&.is_howto_editor if editor_type == 'howto'
+
+          current_user&.is_article_editor
+        end
+
         def resize_image(file, tmp_path, no_resize = false)
           image = Magick::Image.read(file[:tempfile].path).first
           image = image.resize_to_fit(400, 268) unless no_resize
@@ -156,31 +166,31 @@ module Chemotion
         create_or_update_file(params.deep_merge(public_path: public_path))
       end
 
+      # Guard each endpoint inline rather than with `before`: a namespace filter
+      # applies to every endpoint declared after it, so the howto check used to
+      # reject news editors on the news delete and on the image upload below.
       desc 'Delete a howto'
       params do
         requires :key, type: String, desc: 'howto key'
       end
-      before do
-        error!('401 Unauthorized', 401) unless current_user&.is_howto_editor
-      end
       post 'delete_howto' do
+        error!('401 Unauthorized', 401) unless current_user&.is_howto_editor
         delete_file(params[:key], File.join((ENV['HOWTO_PATH'] || 'public/howto/')))
       end
 
       desc 'Delete a news'
-      before do
-        error!('401 Unauthorized', 401) unless current_user&.is_article_editor
-      end
       delete ':key' do
+        error!('401 Unauthorized', 401) unless current_user&.is_article_editor
         delete_file(params[:key], File.join((ENV['ARTICLE_PATH'] || 'public/newsroom/')))
       end
 
       desc 'Image section of Editor'
       params do
         requires :file, type: Array, desc: 'image file'
-        requires :editor_type, type: String, desc: 'howto editor or newsroom editor'
+        requires :editor_type, type: String, values: EDITOR_TYPES, desc: 'howto editor or newsroom editor'
       end
       post 'editor_image' do
+        error!('401 Unauthorized', 401) unless editor?(params[:editor_type])
         p_path = 'public/' + params[:editor_type] + '/'
         e_path = ENV[params[:editor_type].upcase + '_PATH']
         if params[:file]

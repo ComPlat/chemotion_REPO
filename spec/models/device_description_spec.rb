@@ -77,5 +77,29 @@
 #
 require 'rails_helper'
 
-# RSpec.describe DeviceDescription, type: :model do
-# end
+RSpec.describe DeviceDescription, type: :model do
+  describe '.by_search_fields' do
+    let(:user) { create(:person) }
+    let(:device_description) do
+      create(:device_description, :with_ontologies, name: "Bob's device", created_by: user.id)
+    end
+
+    before { device_description }
+
+    it 'finds matches on plain terms' do
+      result = described_class.by_search_fields('chromatography')
+
+      expect(result['device_description_ontologies']).to include('chromatography')
+    end
+
+    it 'does not raise on terms containing a single quote' do
+      expect { described_class.by_search_fields("p'r") }.not_to raise_error
+    end
+
+    it 'matches names containing a single quote' do
+      result = described_class.by_search_fields("Bob's")
+
+      expect(result['device_description_name']).to include("Bob's device")
+    end
+  end
+end

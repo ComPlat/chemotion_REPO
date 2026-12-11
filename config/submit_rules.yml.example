@@ -1,0 +1,15 @@
+# Copy to config/submit_rules.yml to relax the starting-material amount check when a reaction is
+# submitted. Each entry names a generic segment by its label and a rule by its id in
+# config/rules.json, which lists the layer fields that segment must fill, for example:
+#   [{ "id": 1, "properties": { "required": { "layers": [{ "key": "zero", "fields": ["type"] }] } } }]
+# With no rules in config/rules.json, the entries have no effect.
+
+development:
+  reaction:
+    - segment: Example Segment
+      rule: 1
+
+production:
+  reaction:
+    - segment: Example Segment
+      rule: 1

@@ -29,13 +29,13 @@ RSpec.describe Inventory do
     end
 
     it 'increment inventory_label_counter' do
-      invent = described_class.update_inventory_label('BNC', 'Bräse Nord Campus', 10, collection.id)
+      invent = described_class.update_inventory_label('BNC', 'Example Nord Campus', 10, collection.id)
       invent.update_incremented_counter
       expect(invent['counter']).to eq(11)
     end
 
     it 'update inventory label prefix and counter' do
-      inventory = described_class.update_inventory_label('BNC', 'Bräse Nord Campus', 10, collection.id)
+      inventory = described_class.update_inventory_label('BNC', 'Example Nord Campus', 10, collection.id)
       expect(inventory['counter']).to eq(10)
       expect(inventory['prefix']).to eq('BNC')
       expect(inventory['prefix']).to eq('BNC')

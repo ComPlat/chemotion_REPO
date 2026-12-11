@@ -44,14 +44,15 @@ describe Chemotion::LiteratureAPI do
         expect(response).to have_http_status :ok
       end
 
+      # The endpoint does not order its rows, so find each literature by id.
       it 'is able to get literatures by reaction Id' do
         literatures = JSON.parse(response.body)['literatures']
-        expect(literatures.first.symbolize_keys).to include(
+        expect(literatures.find { |l| l['id'] == l1.id }&.symbolize_keys).to include(
           id: l1.id,
           title: l1.title,
           url: l1.url,
         )
-        expect(literatures.last.symbolize_keys).to include(
+        expect(literatures.find { |l| l['id'] == l2.id }&.symbolize_keys).to include(
           id: l2.id,
           title: l2.title,
           url: l2.url,

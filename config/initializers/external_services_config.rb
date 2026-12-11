@@ -88,17 +88,53 @@ class ExternalServicesConfig
       repo_tracker['retry_attempts'] || 3
     end
 
+    # Data curation server: checks a submitted reaction for the reviewer
+    def curation
+      @curation_config ||= config.dig('curation') || {}
+    end
+
+    def curation_enabled?
+      curation['enable_service'] == true && curation_base_url.present? && curation_api_key.present?
+    end
+
+    def curation_base_url
+      curation['base_url']
+    end
+
+    def curation_api_key
+      curation['api_key']
+    end
+
+    def curation_timeout
+      curation['timeout'] || 60
+    end
+
+    # record ids are '<prefix>-<publication id>'; give dev and test their own
+    # prefix, or their runs replace production results on a shared server
+    def curation_record_prefix
+      curation['record_prefix'].presence || 'CRR'
+    end
+
+    # how long to keep polling a job before giving up on it
+    def curation_poll_timeout
+      curation['poll_timeout'] || 1800
+    end
+
     def reload!
       @config = nil
       @nmrxiv_config = nil
       @repo_tracker_config = nil
+      @curation_config = nil
       load_config
     end
 
     private
 
     def load_config
-      return {} unless File.exist?(CONFIG_FILE)
+      unless File.exist?(CONFIG_FILE)
+        Rails.logger.warn "#{CONFIG_FILE} not found: nmrXiv, the repository tracker and curation are off"
+        return {}
+      end
 
       raw_config = YAML.load_file(CONFIG_FILE, aliases: true)
       environment = Rails.env.to_s

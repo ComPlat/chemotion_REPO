@@ -14,9 +14,9 @@ class EmbargoActions {
   }
 
 
-  getEmbargoElements(id) {
+  getEmbargoElements(id, page = 1, perPage = 10, state = 'All') {
     return (dispatch) => {
-      EmbargoFetcher.fetchEmbargoElements(id)
+      EmbargoFetcher.fetchEmbargoElements(id, page, perPage, state)
       .then((result) => {
         dispatch(result)
       }).catch((errorMessage) => {
@@ -83,6 +83,17 @@ class EmbargoActions {
   releaseEmbargo(id) {
     return (dispatch) => {
       EmbargoFetcher.releaseEmbargo(id)
+        .then((result) => {
+          dispatch({ id, result })
+        }).catch((errorMessage) => {
+          console.log(errorMessage)
+        })
+    }
+  }
+
+  cancelEmbargoRelease(id) {
+    return (dispatch) => {
+      EmbargoFetcher.cancelEmbargoRelease(id)
         .then((result) => {
           dispatch({ id, result })
         }).catch((errorMessage) => {

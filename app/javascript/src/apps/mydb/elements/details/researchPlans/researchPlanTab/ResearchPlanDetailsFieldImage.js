@@ -149,6 +149,9 @@ export default class ResearchPlanDetailsFieldImage extends Component {
           if (result.data != null) {
             this.setState({ imageSrc: result.data });
           }
+        })
+        .catch((error) => {
+          console.error(`Failed to load image ${publicName}:`, error);
         });
     }
   }

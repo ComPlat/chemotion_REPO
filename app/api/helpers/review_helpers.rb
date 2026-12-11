@@ -8,6 +8,11 @@
 
 module ReviewHelpers
   extend Grape::API::Helpers
+  include CompoundHelpers
+
+  # A submission's references are 'detail' while it is under review and 'public' once accepted
+  # (ReviewProcess#public_literature), so the review page reads both.
+  REVIEW_LITERAL_CATEGORIES = %w[detail public].freeze
 
   def get_review_list(params, current_user, is_reviewer = false)
     type = params[:type].blank? || params[:type] == 'All' ? %w[Sample Reaction] : params[:type].chop!
@@ -67,6 +72,27 @@ module ReviewHelpers
     { error: e.message }
   end
 
+  # As in PublicHelpers, only reviewers see the actual X-Vial number.
+  def review_xvial_num(tag_data, current_user)
+    num = tag_data.dig('xvial', 'num')
+    return num if num.blank?
+
+    User.reviewer_ids.include?(current_user&.id) ? num : 'x'
+  end
+
+  # The Compound-Platform (X-Vial) payload the review pages need: the stored
+  # X-Vial number of the sample plus the reference list the edit modal shows.
+  # Without it the review page renders an empty modal while the published
+  # page, which builds the same data in PublicHelpers, shows the record.
+  def review_xvial_data(sample, current_user)
+    tag_data = sample.tag&.taggable_data || {}
+    xvial = review_xvial_num(tag_data, current_user)
+    xvial_com = build_xvial_com(sample.molecule&.inchikey, current_user&.id)
+    xvial_com[:hasSample] = xvial.present?
+
+    { xvial: xvial, comp_num: tag_data.dig('xvial', 'comp_num'), xvial_com: xvial_com }
+  end
+
   def fetch_reviewing_reaction(reaction, publication, current_user)
     reaction = Reaction.where(id: params[:id])
     .select(
@@ -79,16 +105,19 @@ module ReviewHelpers
         reactions.duration
       SQL
     ).includes(container: :attachments).last
-    literatures = Repo::FetchHandler.literatures_by_cat(reaction.id, 'Reaction', 'detail') || []
+    literatures = Repo::FetchHandler.literatures_by_cat(reaction.id, 'Reaction', REVIEW_LITERAL_CATEGORIES) || []
     reaction.products.each do |p|
-    literatures += Repo::FetchHandler.literatures_by_cat(p.id, 'Sample', 'detail')
+    literatures += Repo::FetchHandler.literatures_by_cat(p.id, 'Sample', REVIEW_LITERAL_CATEGORIES)
     end
     schemeList = Repo::FetchHandler.get_reaction_table(reaction.id)
     review_info = Repo::FetchHandler.repo_review_info(publication, current_user&.id)
     pub_info = Repo::FetchHandler.get_pub_info(publication)
-    publication.review&.slice!('history') unless User.reviewer_ids.include?(current_user.id) || review_info[:groupleader] == true
+    history_only = !(User.reviewer_ids.include?(current_user.id) || review_info[:groupleader] == true)
+    publication.review&.slice!('history') if history_only
     published_user = User.with_deleted.find(publication.published_by) unless publication.nil?
-    entities = Entities::RepoReactionEntity.represent(reaction, serializable: true)
+    # the entity serializes the reaction's own publication, not the one sliced above
+    entities = Entities::RepoReactionEntity.represent(reaction, serializable: true, current_user: current_user,
+                                                                review_history_only: history_only)
     entities[:literatures] = literatures unless entities.nil? || literatures.blank?
     entities[:isReviewer] = current_user.present? && User.reviewer_ids.include?(current_user.id) ? true : false
     entities[:schemes] = schemeList unless entities.nil? || schemeList.blank?
@@ -114,6 +143,15 @@ module ReviewHelpers
       product_publication = Publication.find_by(element_type: 'Sample', element_id: p[:id])
       p[:pub_info] = Repo::FetchHandler.get_pub_info(product_publication)
       p[:ana_infos] = Repo::FetchHandler.get_ana_info(product_publication)
+      product = reaction.products.find { |s| s.id == p[:id] }
+      next if product.nil?
+
+      p[:components] = Repo::MixtureComponents.serialize(product)
+      xvial_data = review_xvial_data(product, current_user)
+      p[:xvialCom] = xvial_data[:xvial_com]
+      # the entity's tag is where the product header reads the number from
+      product_xvial = p.dig(:tag, :taggable_data, 'xvial')
+      product_xvial['num'] = xvial_data[:xvial] if product_xvial.is_a?(Hash)
     end
 
     embargo = Repo::FetchHandler.find_embargo_collection(publication)
@@ -128,7 +166,7 @@ module ReviewHelpers
     entities[:fundingReferences] = fundings if fundings.present?
     {
     reaction: entities,
-    selectEmbargo: Publication.find_by(element_type: 'Collection', element_id: embargo&.id),
+    selectEmbargo: Publication.find_by(element_type: 'Collection', element_id: embargo&.id)&.seen_by(current_user),
     pub_name: published_user&.name || '',
     review_info: review_info
     }
@@ -150,27 +188,32 @@ module ReviewHelpers
     # is_leader = publication.review.dig('reviewers')&.include?(current_user&.id)
     publication.review&.slice!('history') unless User.reviewer_ids.include?(current_user.id) || review_info[:groupleader] == true
     published_user = User.with_deleted.find(publication.published_by) unless publication.nil?
-    literatures = Repo::FetchHandler.literatures_by_cat(params[:id], 'Sample', 'detail')
+    literatures = Repo::FetchHandler.literatures_by_cat(params[:id], 'Sample', REVIEW_LITERAL_CATEGORIES)
     # embargo = PublicationCollections.where("(elobj ->> 'element_type')::text = 'Sample' and (elobj ->> 'element_id')::integer = #{sample.id}")&.first&.label
     embargo = Repo::FetchHandler.find_embargo_collection(publication)
     review_sample[:embargo] = embargo&.label
     review_sample[:embargoId] = embargo&.id
     review_sample[:user_labels] = publication.taggable_data['user_labels'] || [] unless publication.taggable_data.nil?
     review_sample[:showed_name] = sample.showed_name
+    review_sample[:components] = Repo::MixtureComponents.serialize(sample)
     label_ids = publication.taggable_data['user_labels'] || [] unless publication.taggable_data.nil?
     user_labels = UserLabel.public_labels(label_ids, current_user, publication.state == Publication::STATE_COMPLETED) unless label_ids.nil?
     embargo_fundings = Repo::FetchHandler.transform_funding_references(embargo) if embargo.present?
     fundings = Repo::FetchHandler.transform_funding_references(sample)
     fundings = embargo_fundings + fundings if embargo_fundings.present?
     review_sample[:fundingReferences] = fundings if fundings.present?
+    xvial_data = review_xvial_data(sample, current_user)
+    review_sample[:xvial] = xvial_data[:xvial]
+    review_sample[:comp_num] = xvial_data[:comp_num]
     {
       molecule: MoleculeGuestSerializer.new(sample.molecule).serializable_hash.deep_symbolize_keys,
       sample: review_sample,
+      xvialCom: xvial_data[:xvial_com],
       labels: user_labels,
-      publication: publication,
+      publication: publication.seen_by(current_user),
       literatures: literatures,
       analyses: containers,
-      selectEmbargo: Publication.find_by(element_type: 'Collection', element_id: embargo&.id),
+      selectEmbargo: Publication.find_by(element_type: 'Collection', element_id: embargo&.id)&.seen_by(current_user),
       doi: Entities::DoiEntity.represent(sample.doi, serializable: true),
       pub_name: published_user&.name,
       review_info: review_info,

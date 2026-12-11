@@ -4,6 +4,16 @@ module JsonLd
   class BaseJsonLdService
     include Rails.application.routes.url_helpers
 
+    # An unreachable OLS costs a timeout per term not yet in ols_term_lookups, inline in Accept on staging;
+    # skip it for a while. Kept per process.
+    OLS_RETRY_AFTER = 10.minutes
+    OLS_UNREACHABLE = [Timeout::Error, SystemCallError, SocketError].freeze
+    cattr_accessor :ols_down_until, instance_writer: false
+
+    # Set once a term is left without its OLS answer because OLS was paused, down or failing;
+    # JsonLdFile#store_json_ld! then queues StoreJsonLdJob to build the file again.
+    attr_accessor :ols_missed
+
     def initialize
     end
 
@@ -83,6 +93,23 @@ module JsonLd
 
     def publication_url(suffix = nil)
       "https://www.chemotion-repository.net/inchikey/#{suffix}"
+    end
+
+    # Persistent Chemotion URL of a publication (the CRS-/CRR-/CRD- number).
+    def pid_url(publication_id)
+      "https://www.chemotion-repository.net/pid/#{publication_id}"
+    end
+
+    # A publication's @id and url: its DOI and DOI-suffix page, or for a scheme-only one, whose
+    # reserved DOI is never registered (Publication#public_doi), its persistent Chemotion URL.
+    def publication_id_url(publication)
+      doi = publication.public_doi
+      doi ? doi_url(doi.full_doi) : pid_url(publication.id)
+    end
+
+    def publication_page_url(publication)
+      doi = publication.public_doi
+      doi ? publication_url(doi.suffix) : pid_url(publication.id)
     end
 
     def json_ld_analysis_description(pub)
@@ -293,58 +320,87 @@ module JsonLd
       json
     end
 
+    # QuillToHtml.convert (the class method) normalises a delta Hash/Mash or a
+    # JSON string down to the ops array the converter needs; the instance method
+    # takes the ops array only and silently returns "" for anything else.
+    # The result goes into a Hash that is serialised as JSON, so it must not be
+    # XML-escaped on the way out.
     def json_ld_description_from_quill(desc)
       return "" unless desc.present?
 
-      REXML::Text.new(
-        Nokogiri::HTML(Chemotion::QuillToHtml.new.convert(desc.to_json)).text,
-        false, nil, false
-      ).to_s
+      Nokogiri::HTML(Chemotion::QuillToHtml.convert(desc)).text
     rescue StandardError => e
       Rails.logger.error ["JSON-LD description conversion error:", e.message, *e.backtrace].join($INPUT_RECORD_SEPARATOR)
       ""
     end
 
+    # One record per generic dataset of an analysis: the dataset klass is the
+    # outer PropertyValue and its fields are nested under valueReference, so two
+    # datasets no longer flatten into a single field list. The klass ols term
+    # repeats when an analysis holds several datasets of the same kind, hence the
+    # record position appended to propertyID.
     def json_ld_variable_measured(pub = self)
-      arr = []
       analysis = pub.element
       containers = Container.where(parent_id: analysis.id, container_type: 'dataset')
-      containers.each do |container|
+      containers.each_with_object([]) do |container, arr|
         ds = container.dataset
         ols_id = ds&.dataset_klass&.ols_term_id
         next if ds.nil? || ols_id.nil?
+
         # mcon = Rails.configuration.try(:m)&.dataset&.find { |ss| ss[:ols_term] == ols_id }
-        # con_layers = mcon[:layers].pluck(:identifier) if mcon.present?
-        # next if mcon.nil? || con_layers.nil?
+        # next if mcon.nil?
 
         klass = Labimotion::DatasetKlass.find_by(ols_term_id: ols_id)
-        next unless ds.properties&.dig('layers')
+        properties = json_ld_dataset_properties(ds, klass)
+        next if properties.empty?
 
-        ds.properties['layers'].keys.each do |key|
-          # next unless con_layers&.include?(key)
-          # mcon_fields = mcon[:layers].find { |ss| ss[:identifier] == key }&.fetch(:fields, [])&.map { |field| field[:identifier] }
-          # next if mcon_fields.nil?
-
-          layer_fields = ds.properties['layers'][key]&.fetch('fields', [])
-          next unless layer_fields
-
-          layer_fields.each do |field|
-            # next unless mcon_fields&.include?(field['field'])
-            # short_form = field.fetch('ontology', {}).fetch('short_form', '')
-            short_form = get_ols_short_form(field, klass, key)
-            val = get_val(field)
-            next if field['value'].blank? || short_form.blank? || val.blank?
-
-            json = {}
-            json['@type'] = 'PropertyValue'
-            json['name'] = field["label"]
-            json['propertyID'] = short_form if short_form.present?
-            json['value'] = val
-            arr.push(json) unless json.empty?
-          end
-        end
+        arr.push(json_ld_dataset_variable(ds, container, ols_id, arr.length + 1, properties))
       end
-      arr
+    end
+
+    # name stays the ontology label of the dataset klass (it matches propertyID),
+    # the dataset name given in the ELN is kept as alternateName so datasets of
+    # the same klass ("1H NMR in CDCl3" / "1H NMR in DMSO-d6") stay tellable apart.
+    def json_ld_dataset_variable(dataset, container, ols_id, index, properties)
+      json = {
+        '@type' => 'PropertyValue',
+        'name' => dataset.dataset_klass.label,
+        'propertyID' => "#{ols_id}_#{index}",
+      }
+      json['alternateName'] = container.name if container&.name.present?
+      json['valueReference'] = properties
+      json
+    end
+
+    # PropertyValue list of a single dataset, ordered by layer and field position.
+    def json_ld_dataset_properties(dataset, klass)
+      layers = dataset.properties&.dig('layers') || {}
+      sorted_layers = layers.sort_by { |_key, layer| layer['position'] || 0 }
+      # con_layers = mcon[:layers].pluck(:identifier)
+      # sorted_layers.select! { |key, _layer| con_layers&.include?(key) }
+      sorted_layers.flat_map { |key, layer| json_ld_layer_properties(layer, klass, key) }
+    end
+
+    def json_ld_layer_properties(layer, klass, key)
+      fields = layer['fields'] || []
+      sorted_fields = fields.sort_by { |field| field['position'] || 0 }
+      sorted_fields.filter_map { |field| json_ld_dataset_property(field, klass, key) }
+    end
+
+    def json_ld_dataset_property(field, klass, key)
+      # mcon_fields = mcon[:layers].find { |ss| ss[:identifier] == key }&.fetch(:fields, [])&.map { |f| f[:identifier] }
+      # return nil unless mcon_fields&.include?(field['field'])
+
+      short_form = get_ols_short_form(field, klass, key)
+      val = get_val(field)
+      return nil if field['value'].blank? || short_form.blank? || val.blank?
+
+      {
+        '@type' => 'PropertyValue',
+        'name' => field['label'],
+        'propertyID' => short_form,
+        'value' => val,
+      }
     end
 
     def json_ld_measurement_technique(extended_metadata)
@@ -354,16 +410,16 @@ module JsonLd
       technique_name = extended_metadata['kind']&.split('|')&.last&.strip
 
       if ENV['OLS_SERVICE'].present? && term_id.present?
-        json_ld_measurement_technique_with_ols(term_id)
+        json_ld_measurement_technique_with_ols(term_id, technique_name)
       else
         json_ld_measurement_technique_simple(technique_name)
       end
     end
 
-    def json_ld_measurement_technique_with_ols(term_id)
+    def json_ld_measurement_technique_with_ols(term_id, technique_name)
       res = ols_load_term_info('CHMO', term_id)
-      data = ((res.dig('_embedded', 'terms').length > 0 && res.dig('_embedded', 'terms').first) || {}) if res.present?
-      return json_ld_measurement_technique_simple(term_id) if data.blank?
+      data = OlsTermLookup.terms(res)&.first
+      return json_ld_measurement_technique_simple(technique_name.presence || term_id) unless data.is_a?(Hash)
 
       json = {
         '@type': 'DefinedTerm',
@@ -406,68 +462,39 @@ module JsonLd
       keywords.flatten.compact.uniq
     end
 
-    def variable_measured(sample, analysis)
-      variables = []
-
-      # Add solvent information
-      if sample.solvent.present?
-        variables << {
-          '@type': 'PropertyValue',
-          name: 'NMR solvent',
-          propertyID: 'NMR:1000330',
-          value: sample.solvent.map { |s| s['label'] }.join(', ')
-        }
-      end
-
-      # Add temperature if available
-      if analysis.extended_metadata&.dig('temperature').present?
-        variables << {
-          '@type': 'PropertyValue',
-          name: 'Temperature',
-          propertyID: 'NCIT:C25206',
-          value: analysis.extended_metadata.dig('temperature'),
-          unitCode: 'http://purl.obolibrary.org/obo/UO_0000012'
-        }
-      end
-
-      # Add instrument information
-      if analysis.extended_metadata&.dig('instrument').present?
-        variables << {
-          '@type': 'PropertyValue',
-          name: 'NMR probe',
-          propertyID: 'OBI:0000516',
-          value: analysis.extended_metadata.dig('instrument')
-        }
-      end
-
-      variables
-    end
-
+    # The OLS answer for a term, from ols_term_lookups once it has been looked up.
     def ols_load_term_info(schema, term_id)
-      data = ols_cache('read', "#{schema}_#{term_id}")
+      data = OlsTermLookup.data_for(schema, term_id)
       return data if data.present?
 
-      http_s = Rails.env.test? ? "http://" : "https://"
-      options = { timeout: 10, headers: { 'Content-Type' => 'text/json' } }
-      api = ENV['OLS_SERVICE']
-      link = "#{http_s}#{api}/ontologies/#{schema}/terms?obo_id=#{term_id}"
-      response = HTTParty.get(link, options)
-      data = response.parsed_response if response.ok?
-      ols_cache('write', "#{schema}_#{term_id}", data) if data.present? && data.is_a?(Hash)
-      data.is_a?(Hash) ? data : nil
-    rescue StandardError => e
-      Rails.logger.error ["OLS API call error:", e.message, *e.backtrace].join($INPUT_RECORD_SEPARATOR)
-      nil
+      data = ols_fetch_term(schema, term_id) unless ols_down_until&.future?
+      # nil only when OLS gave no answer; an answer without the term (a 404) is not retried
+      self.ols_missed = true if data.nil?
+      OlsTermLookup.remember(schema, term_id, data)
+      data
     end
 
-    def ols_cache(method, identifier, data = nil, expires_in = 7.days)
-      if method == 'write'
-        Rails.cache.write("JsonLd_#{identifier}", data, expires_in: expires_in) if data.present?
-      else
-        Rails.cache.send(method, "JsonLd_#{identifier}")
+    def ols_fetch_term(schema, term_id)
+      protocol = Rails.env.test? ? 'http://' : 'https://'
+      link = "#{protocol}#{ENV.fetch('OLS_SERVICE', nil)}/ontologies/#{schema}/terms"
+      response = HTTParty.get(link, query: { obo_id: term_id }, open_timeout: 3, read_timeout: 4,
+                                    headers: { 'Content-Type' => 'text/json' })
+      # OLS answers a term it does not know with 404: an answer, not an outage. Logged, since a wrong
+      # OLS_SERVICE path also answers 404 to every term.
+      if response.not_found?
+        Rails.logger.info("OLS has no #{schema} term #{term_id}")
+        return {}
       end
+
+      data = response.parsed_response if response.ok?
+      data.is_a?(Hash) ? data : nil
     rescue StandardError => e
-      Rails.logger.error ["Cache error:", e.message, *e.backtrace].join($INPUT_RECORD_SEPARATOR)
+      ols_call_failed(e)
+    end
+
+    def ols_call_failed(error)
+      Rails.logger.error ['OLS API call error:', error.message, *error.backtrace].join($INPUT_RECORD_SEPARATOR)
+      self.class.ols_down_until = OLS_RETRY_AFTER.from_now if OLS_UNREACHABLE.any? { |klass| error.is_a?(klass) }
       nil
     end
 

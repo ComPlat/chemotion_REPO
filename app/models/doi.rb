@@ -34,6 +34,53 @@ class Doi < ApplicationRecord
   belongs_to :molecule, class_name: 'Molecule', optional: true
   belongs_to :analysis, class_name: 'Container', optional: true
 
+  # LabIMotion template DOI class methods (build_labimotion_suffix,
+  # labimotion_dois, labimotion_version_segment, ...) used by the gem's
+  # template DOI usecases and APIs. Owned by the gem; see the concern.
+  include Labimotion::TemplateDoi
+
+  SUFFIX_INPUTS = %w[inchikey molecule_count analysis_type analysis_count version_count].freeze
+  # A scheme-only reaction, its products and their analyses reserve DOIs that are never
+  # registered. They are keyed under this prefix, so they count among themselves and take no
+  # number from the DOIs that are: the next registered DOI of the molecule follows the last
+  # registered one.
+  SCHEME_ONLY_PREFIX = 'scheme-only/'.freeze
+
+  def self.scheme_only_key(inchikey)
+    return inchikey if inchikey.blank? || inchikey.start_with?(SCHEME_ONLY_PREFIX)
+
+    "#{SCHEME_ONLY_PREFIX}#{inchikey}"
+  end
+
+  # The key a new reservation for the element takes: under the scheme-only prefix when the
+  # element is published scheme-only (Publishing#scheme_only_doi?).
+  def self.key_for(element, inchikey)
+    return inchikey if inchikey.blank? || inchikey.start_with?(SCHEME_ONLY_PREFIX)
+
+    element.try(:scheme_only_doi?) ? scheme_only_key(inchikey) : inchikey
+  end
+
+  # The key without the scheme-only prefix, to compare with the element's structure.
+  def self.structure_key(inchikey)
+    inchikey.to_s.delete_prefix(SCHEME_ONLY_PREFIX)
+  end
+
+  def scheme_only?
+    inchikey.to_s.start_with?(SCHEME_ONLY_PREFIX)
+  end
+
+  # Moves an unregistered DOI of a scheme-only publication under the scheme-only key, which frees
+  # its number when it is the molecule's last. A registered DOI is DataCite's and stays.
+  def move_to_scheme_only!
+    return self if scheme_only? || minted? || minted_at.present? || suffix.to_s.end_with?('/concept')
+
+    key = self.class.scheme_only_key(inchikey)
+    field = analysis_type.present? ? :analysis_count : :molecule_count
+    count = self.class.send(:build_doi_suffix, key, type: analysis_type.presence, count_field: field)[:count]
+    update!(inchikey: key, field => count)
+    self
+  end
+
   before_save :align_suffix
 
   def build_suffix
@@ -42,8 +89,7 @@ class Doi < ApplicationRecord
     s = "#{inchikey}"
     s += ".#{molecule_count}" if molecule_count.to_i > 0
     if analysis_type.present?
-      term_id = analysis_type.split('|').first.sub!(':','')
-      s += "/#{term_id}"
+      s += "/#{self.class.term_id(analysis_type)}"
       s += ".#{analysis_count}" if analysis_count.to_i > 0
     end
     # s += "/#{version_count}" if version_count.to_i > 0
@@ -63,6 +109,13 @@ class Doi < ApplicationRecord
     "#{Repo::Datacite::Mds.new.doi_prefix}/#{suffix}"
   end
 
+  # The suffix segment for an analysis kind: the ontology term id without its
+  # colon ('CHMO:0000593|1HNMR' -> 'CHMO0000593'), or the kind as it is when it
+  # has no term id ('nd', legacy '1HNMR').
+  def self.term_id(analysis_type)
+    analysis_type.split('|').first.delete(':')
+  end
+
   def self.find_by_doi(doi)
     d = split_doi(doi)
     find_by(suffix: d[:suffix])
@@ -80,10 +133,11 @@ class Doi < ApplicationRecord
         (rt.is_a?(Reaction) && rt.products_short_rinchikey_trimmed)
       raise 'only works with sample/reaction analysis' unless ik
     end
+    ik = key_for(analysis, ik)
     type = analysis.extended_metadata['kind']&.delete(' ') || analysis.extended_metadata['kind']
     type = type.presence || 'nd'
 
-    term_id = type.split('|').first.sub!(':', '')
+    term_id = term_id(type)
 
     if (previous_version_doi_id = analysis.extended_metadata['previous_version_doi_id'])
       previous_doi = Doi.find_by(id: previous_version_doi_id)
@@ -136,6 +190,7 @@ class Doi < ApplicationRecord
            when 'Reaction'
              "reaction/" + element.products_short_rinchikey_trimmed
            end
+    ik = key_for(element, ik)
 
     if ENV['REPO_VERSIONING'] == 'true' && klass != 'Collection' && (previous_version = element.tag&.taggable_data['previous_version'])
       previous_doi = Doi.find_by(id: previous_version['doi']['id'])
@@ -191,11 +246,17 @@ class Doi < ApplicationRecord
       self.molecule_count = s[:molecule_count]
       self.analysis_type = s[:analysis_type]
       self.analysis_count = s[:analysis_count]
-    else !suffix_changed? && inchikey_changed?
+    # Rebuild only when an input moved: a save that touches nothing else (e.g.
+    # minted) must not rename a DOI whose stored suffix predates build_suffix.
+    elsif new_record? || suffix_inputs_changed?
       self.suffix = build_suffix
     end
     # throw(:abort) unless suffix == build_suffix
     suffix == build_suffix
+  end
+
+  def suffix_inputs_changed?
+    (changed & SUFFIX_INPUTS).any?
   end
 
   def self.build_versioned_suffix(previous_doi, inchikey, term_id = nil)

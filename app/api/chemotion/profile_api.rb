@@ -31,7 +31,7 @@ module Chemotion
           data[ll.to_s] = layout[ll] if layout[ll].present? && data[ll.to_s].nil?
         end
 
-        layout&.fetch(:layout, {})&.each do |element, sorting|
+        layout&.fetch(:layout, {})&.dup&.each do |element, sorting|
           data['layout'][element.to_s] = sorting if data['layout'][element.to_s].nil?
         end
 
@@ -117,6 +117,8 @@ module Chemotion
           optional :filters, type: Hash
           optional :inbox_auto, type: Boolean
           optional :inbox_manual, type: Boolean
+          optional :sys_info_dismissed, type: Boolean, desc: 'Hide the repository welcome info bar'
+          optional :notification_popup, type: Boolean, desc: 'Pop up new notifications as messages on screen'
         end
         optional :show_external_name, type: Boolean
         optional :show_sample_name, type: Boolean

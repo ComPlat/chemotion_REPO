@@ -39,6 +39,7 @@ export default function RepositoryMenuButton({ linkToEln = false }) {
         <Dropdown.Item href="/home/preservation">Preservation Strategy</Dropdown.Item>
         <Dropdown.Item href="/home/imprint">Imprint</Dropdown.Item>
         <Dropdown.Item href="/home/privacy">Privacy</Dropdown.Item>
+        <Dropdown.Item href="/home/accessibility">Accessibility</Dropdown.Item>
         <Dropdown.Divider />
         <ExternalItem title="Documentation" href="https://chemotion.net/docs/repo" />
         <ExternalItem title="Report an issue on Github" href="https://github.com/ComPlat/chemotion_REPO/issues" />

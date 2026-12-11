@@ -552,6 +552,27 @@ describe Chemotion::AttachmentAPI do
     end
   end
 
+  describe 'POST /api/v1/attachments/regenerate_edited_spectrum' do
+    let(:spectrum_params) { { edited: [], molfile: "\n  Molfile\n" } }
+    let(:tmp_molfiles) { -> { Dir.glob(File.join(Dir.tmpdir, 'molfile*')) } }
+
+    # The cleanup that used to raise runs after the loop over :edited, so an
+    # empty list is enough to cover it.
+    context 'when regenerating without any attachment' do
+      let!(:tmp_before) { tmp_molfiles.call }
+
+      before { post '/api/v1/attachments/regenerate_edited_spectrum', params: spectrum_params }
+
+      it 'returns statuscode 201' do
+        expect(response).to have_http_status(:created)
+      end
+
+      it 'leaves no molfile behind in the temp directory' do
+        expect(tmp_molfiles.call - tmp_before).to be_empty
+      end
+    end
+  end
+
   describe 'POST /api/v1/attachments/save_spectrum' do
     let(:attachment) { create(:attachment, :with_spectra_file) }
 

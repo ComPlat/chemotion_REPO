@@ -10,6 +10,7 @@ class CollectionStore {
       remoteRoots: [],
       lockedRoots: [],
       syncInRoots: [],
+      syncInRootsLoaded: false,
       visibleRootsIds: [],
     };
 
@@ -68,6 +69,7 @@ class CollectionStore {
 
   handleFetchSyncInCollectionRoots(results) {
     this.state.syncInRoots = results.syncCollections;
+    this.state.syncInRootsLoaded = true;
   }
   handleCreateSharedCollections() {
     CollectionActions.fetchUnsharedCollectionRoots();

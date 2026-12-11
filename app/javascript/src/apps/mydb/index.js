@@ -18,17 +18,32 @@ import { RootStore, StoreContext } from 'src/stores/mobx/RootStore';
 // Chemotion Repository
 import { RepoRootStore, RepoStoreContext } from 'src/repo/stores/RepoRootStore';
 import initPublicRoutes from 'src/repo/libHome/homeRoutes';
+import { ignoreErrors, denyUrls } from 'src/apps/mydb/sentryFilters';
 
-Sentry.init({
-  sendClientReports: false,
-  dsn: process.env.SENTRY_FRONTEND_DSN,
-  integrations: [new Integrations.BrowserTracing()],
+// The DSN and sample rate are injected by the Rails layout (application.haml)
+// from ENV at request time. They are deliberately NOT read from process.env:
+// webpack bakes those at build time and the frontend build never loads .env,
+// so the value was always undefined and Sentry silently stayed disabled.
+const metaContent = (name) => document.querySelector(`meta[name="${name}"]`)?.content;
 
-  // Set tracesSampleRate to 1.0 to capture 100%
-  // of transactions for performance monitoring.
-  // We recommend adjusting this value in production
-  tracesSampleRate: process.env.SENTRY_FRONTEND_SAMPLE_RATE,
-});
+const sentryDsn = metaContent('sentry-frontend-dsn');
+const sentrySampleRate = parseFloat(metaContent('sentry-frontend-sample-rate'));
+
+if (sentryDsn) {
+  Sentry.init({
+    sendClientReports: false,
+    dsn: sentryDsn,
+    integrations: [new Integrations.BrowserTracing()],
+
+    // Set tracesSampleRate to 1.0 to capture 100%
+    // of transactions for performance monitoring.
+    // We recommend adjusting this value in production
+    tracesSampleRate: Number.isNaN(sentrySampleRate) ? undefined : sentrySampleRate,
+
+    ignoreErrors,
+    denyUrls,
+  });
+}
 const backendOptions = {
   backends: [
     {

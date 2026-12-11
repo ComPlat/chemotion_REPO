@@ -1,56 +1,71 @@
-# Puma can serve each request in a thread from an internal thread pool.
-# The `threads` method setting takes two numbers: a minimum and maximum.
-# Any libraries that use thread pools should be configured to match
-# the maximum value specified for Puma. Default is set to 5 threads for minimum
-# and maximum; this matches the default thread size of Active Record.
-#
-threads_count = ENV.fetch("RAILS_MAX_THREADS") { 5 }
-threads threads_count, threads_count
+# frozen_string_literal: true
 
-# Specifies the `port` that Puma will listen on to receive requests; default is 3000.
+# Threads per process.
 #
-port        ENV.fetch("PORT") { 3000 }
+# Keep this in step with the ActiveRecord pool in config/database.yml: a request
+# checks out one connection, so RAILS_MAX_THREADS above the pool size trades a
+# slow request for ActiveRecord::ConnectionTimeoutError. The shipped pool is 5.
+# The pool is per process, so adding workers below does not require raising it.
+max_threads = Integer(ENV.fetch('RAILS_MAX_THREADS', 5))
+min_threads = Integer(ENV.fetch('RAILS_MIN_THREADS', max_threads))
+threads min_threads, max_threads
 
-# Specifies the `environment` that Puma will run in.
-#
-environment ENV.fetch("RAILS_ENV") { "development" }
+port Integer(ENV.fetch('PORT', 3000))
 
-# Specifies the number of `workers` to boot in clustered mode.
-# Workers are forked webserver processes. If using threads and workers together
-# the concurrency of the application would be max `threads` * `workers`.
-# Workers do not work on JRuby or Windows (both of which do not support
-# processes).
-#
-# workers ENV.fetch("WEB_CONCURRENCY") { 2 }
+rails_env = ENV.fetch('RAILS_ENV', 'development')
+environment rails_env
 
-# Use the `preload_app!` method when specifying a `workers` number.
-# This directive tells Puma to first boot the application and load code
-# before forking the application. This takes advantage of Copy On Write
-# process behavior so workers use less memory. If you use this option
-# you need to make sure to reconnect any threads in the `on_worker_boot`
-# block.
+# Worker processes.
 #
-# preload_app!
+# Incident 2026-09-07: a crawler issued five concurrent deep-pagination requests
+# to /api/v1/public/reactions. Puma was running 5 threads in a *single* process,
+# so those five requests were the entire pool and the app answered nothing at all
+# for 299 seconds -- including the local `GET /about` healthcheck -- until Docker
+# marked the eln service unhealthy.
+#
+# Running more than one worker means a saturated process no longer speaks for the
+# whole app: the other worker keeps accepting on the shared listener, so the
+# healthcheck and ordinary traffic still get served while one worker is stuck.
+# This is a probabilistic improvement rather than a reservation -- Puma has no way
+# to keep a thread aside for the healthcheck -- and it is deliberately the third
+# line of defence, behind the query fix and the rate limiter.
+#
+# Clustered mode costs one more full Rails process. preload_app! makes the fork
+# copy-on-write so the real increase is well under 2x, but on a memory-capped
+# container check the headroom before raising this. WEB_CONCURRENCY=0 restores
+# the previous single-process behaviour exactly.
+#
+# Development and test stay single-process: clustered mode does not reload code.
+default_workers = %w[production staging].include?(rails_env) ? 2 : 0
+worker_count = Integer(ENV.fetch('WEB_CONCURRENCY', default_workers))
 
-# If you are preloading your application and using Active Record, it's
-# recommended that you close any connections to the database before workers
-# are forked to prevent connection leakage.
-#
-# before_fork do
-#   ActiveRecord::Base.connection_pool.disconnect! if defined?(ActiveRecord)
-# end
+if worker_count.positive?
+  workers worker_count
 
-# The code in the `on_worker_boot` will be called if you are using
-# clustered mode by specifying a number of `workers`. After each worker
-# process is booted, this block will be run. If you are using the `preload_app!`
-# option, you will want to use this block to reconnect to any threads
-# or connections that may have been created at application boot, as Ruby
-# cannot share connections between processes.
-#
-# on_worker_boot do
-#   ActiveRecord::Base.establish_connection if defined?(ActiveRecord)
-# end
-#
+  # Mandatory here, not an optimisation. config/initializers/delayed_job_config.rb
+  # destroys and recreates every recurring job at boot and documents itself as not
+  # idempotent. Preloading runs the initializers once in the master before forking;
+  # without it each worker would race the others to delete and reschedule the same
+  # delayed_jobs rows.
+  preload_app!
+
+  # Recycle a worker that stops checking in. This catches a process wedged inside
+  # Ruby -- it would NOT have caught the 2026-09-07 freeze, where the threads were
+  # blocked on the database and the heartbeat kept running because the GVL was
+  # released. Generous, since some publication and import requests are genuinely
+  # slow.
+  worker_timeout Integer(ENV.fetch('PUMA_WORKER_TIMEOUT', 90))
+
+  # Ruby cannot share a socket across a fork: drop the pool in the master, then
+  # reconnect inside each worker.
+  before_fork do
+    ActiveRecord::Base.connection_pool.disconnect! if defined?(ActiveRecord::Base)
+  end
+
+  on_worker_boot do
+    ActiveRecord::Base.establish_connection if defined?(ActiveRecord::Base)
+  end
+end
 
 # Allow puma to be restarted by `rails restart` command.
 plugin :tmp_restart

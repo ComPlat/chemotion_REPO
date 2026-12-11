@@ -97,7 +97,10 @@ Rails.application.routes.draw do
   get 'home', to: 'pages#home'
   # get 'home', to: 'pages#home'
   get 'directive', to: 'pages#directive'
-  get 'welcome', to: 'pages#home'
+  # '/welcome' and '/home/welcome' rendered the same SPA page, so a single visit
+  # was counted twice and in-app home links disagreed with the root redirect.
+  # '/home/welcome' is canonical; 302 rather than 301 so it stays reversible.
+  get 'welcome', to: redirect('/home/welcome', status: 302)
   get 'about', to: 'pages#about'
   get 'command_n_control', to: 'pages#home'
   get 'admin', to: 'pages#home'
@@ -227,9 +230,22 @@ Rails.application.routes.draw do
 
   #root to: redirect('home')
   # root to: 'pages#root_page' # , as: :unauthenticated_root
-  root to: redirect('welcome')
+  root to: redirect('/home/welcome', status: 302)
 
   get 'test', to: 'pages#test'
+
+  # Most of public/ is deploy-provisioned and gitignored, so a CI checkout lacks it. A miss
+  # falls through to the router as a RoutingError, which show_exceptions = false turns into
+  # a Capybara server error, failing any feature spec whose page requests a logo or guide
+  # page. Answer 404 instead, as a real web server would.
+  #
+  # Last in the file and limited to file-looking paths, so real routes get first refusal and
+  # a genuine routing mistake still raises. `format: false` keeps the extension in the glob.
+  if Rails.env.test?
+    match '*path', via: :all, format: false,
+                   constraints: ->(request) { request.path.match?(/\.[a-zA-Z0-9]{1,8}\z/) },
+                   to: ->(_env) { [404, { 'Content-Type' => 'text/plain' }, ['Not Found']] }
+  end
 end
 
 # rubocop: enable Metrics/BlockLength, Layout/LineLength, Style/FrozenStringLiteralComment

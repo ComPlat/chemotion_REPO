@@ -283,7 +283,7 @@ RSpec.describe JsonldToTurtle::Converter do
     end
   end
 
-  context 'with Publication object', skip: 'Publication factory not available' do
+  context 'with Publication object' do
     let(:sample_publication) { create(:publication, :completed, element_type: 'Sample', element: create(:sample)) }
     let(:reaction_publication) { create(:publication, :completed, element_type: 'Reaction', element: create(:reaction)) }
     let(:container_publication) { create(:publication, :completed, element_type: 'Container', element: create(:container)) }
@@ -319,8 +319,9 @@ RSpec.describe JsonldToTurtle::Converter do
       end
 
       it 'raises error for unsupported publication type' do
-        # Create a sample publication first, then manually change element_type
-        unsupported_publication = sample_publication.dup
+        # Change the type on the persisted record: a dup is not persisted, so validation
+        # would reject it for that reason before it ever reaches the type check.
+        unsupported_publication = sample_publication
         unsupported_publication.element_type = 'UnsupportedType'
 
         expect {

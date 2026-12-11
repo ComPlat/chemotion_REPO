@@ -9,5 +9,10 @@
 @import "repo-labels";
 @import "repo-reaction";
 @import "repo-search";
+@import "review-comment-pane";
 @import "repo-topbar";
 @import "embargo-overview";
+@import "repo-collection";
+@import "a11y-contrast";
+// After a11y-contrast, whose link colour it uses.
+@import "repo-authors-modal";

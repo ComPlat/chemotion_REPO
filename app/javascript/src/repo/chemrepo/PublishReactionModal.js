@@ -390,7 +390,7 @@ export default class PublishReactionModal extends Component {
     CollaboratorFetcher.fetchMyCollaborations()
       .then((result) => {
         if (!this._isMounted) return;
-        const collaborations = result.authors || [];
+        const collaborations = result?.authors || [];
 
         // Find collaborators that are group leads
         const groupLeads = collaborations.filter(c => c.is_group_lead);

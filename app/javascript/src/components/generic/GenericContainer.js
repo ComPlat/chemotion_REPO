@@ -8,7 +8,7 @@ import ContainerComponent from 'src/components/container/ContainerComponent';
 import QuillViewer from 'src/components/QuillViewer';
 import ImageModal from 'src/components/common/ImageModal';
 import { instrumentText } from 'src/utilities/ElementUtils';
-import { getAttachmentFromContainer } from 'src/utilities/imageHelper';
+import { containerHasFiles, getAttachmentFromContainer } from 'src/utilities/imageHelper';
 import {
   JcampIds, BuildSpcInfos, BuildSpcInfosForNMRDisplayer, isNMRKind
 } from 'src/utilities/SpectraHelper';
@@ -119,6 +119,7 @@ const newHeader = (props) => {
         ) : (
           <ImageModal
             attachment={attachment}
+            hasFiles={containerHasFiles(container)}
             popObject={{
               title: container.name,
             }}

@@ -20,7 +20,8 @@ module Entities
       :inventory_id,
     )
 
-    expose :children, using: 'Entities::CollectionEntity'
+    expose :children, using: 'Entities::CollectionEntity', unless: { shallow: true }
+    expose :children_count, if: { shallow: true }
     expose :shared_to, using: 'Entities::UserSimpleEntity'
     expose :shared_users, using: 'Entities::UserSimpleEntity'
     expose :sync_collections_users, using: 'Entities::SyncCollectionsUserEntity'
@@ -28,11 +29,17 @@ module Entities
     private
 
     def sync_collections_users
-      object.sync_collections_users.includes(:user, :sharer, :collection)
+      records = object.sync_collections_users
+      records = records.includes(:user, :sharer, :collection) unless records.loaded?
+      records.reject { |record| record.user.nil? }
     end
 
     def children
       object.children.ordered
+    end
+
+    def children_count
+      options[:children_counts]&.fetch(object.id, 0) || object.children.size
     end
 
     def is_remote
@@ -41,6 +48,8 @@ module Entities
     end
 
     def descendant_ids
+      return [] if options[:children_counts] && children_count.zero?
+
       object.descendant_ids
     end
 

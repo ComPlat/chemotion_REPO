@@ -70,7 +70,7 @@ class RepoSdfExportService
     {
       'CHEMOTION_ID' => "CRS-#{publication.id}",
       'CHEMOTION_URL' => "#{PUBLIC_HOST}/pid/#{publication.id}",
-      'DOI' => publication.doi&.full_doi.to_s,
+      'DOI' => publication.public_doi&.full_doi.to_s,
       'PUBLISHED_AT' => publication.published_at&.utc&.iso8601.to_s,
     }
   end

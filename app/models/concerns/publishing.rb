@@ -1,14 +1,6 @@
 module Publishing
-  class Net::FTP
-    def puttextcontent(content, remotefile, &block)
-      f = StringIO.new(content)
-      begin
-        storlines('STOR ' + remotefile, f, &block)
-      ensure
-        f.close
-      end
-    end
-  end
+  # Net::FTP#puttextcontent lives in config/initializers/net_ftp.rb — defining
+  # it here shadowed the stdlib class instead of reopening it.
 
   extend ActiveSupport::Concern
 
@@ -41,16 +33,11 @@ module Publishing
   def reserve_suffix
     return if is_a?(Container)
 
-    return Doi.create_for_element!(self) unless (d = self.doi)
+    return Doi.create_for_element!(self, doi_inchikey) unless (d = self.doi)
+    return d if doi_current?(d)
 
-    if self.is_a?(Sample) && d.inchikey != self.molecule.inchikey
-      d.update!(doiable: nil)
-      return Doi.create_for_element!(self)
-    elsif self.is_a?(Reaction) && (d.inchikey.tr('reaction/','') != self.products_short_rinchikey_trimmed)
-      d.update!(doiable: nil)
-      return Doi.create_for_element!(self)
-    end
-    d
+    d.update!(doiable: nil)
+    Doi.create_for_element!(self, doi_inchikey)
   end
 
   def reserve_suffix_analyses(as = Container.none)
@@ -69,7 +56,7 @@ module Publishing
     analysis_set.each do |analysis|
       if (doi = analysis.doi)
         type = analysis.extended_metadata['kind'].delete(' ')
-        if (doi&.inchikey != ik) || (type != doi&.analysis_type)
+        if (Doi.structure_key(doi&.inchikey) != ik) || (type != doi&.analysis_type)
           doi.update!(doiable: nil)
           doi = Doi.create_for_analysis!(analysis)
         end
@@ -80,7 +67,9 @@ module Publishing
   end
 
   ### for all
+  # nil for a scheme-only element, whose reserved DOI is never registered (Publication#public_doi).
   def full_doi
+    return nil if publication&.scheme_only
     return nil unless (d = Doi.find_by(doiable: self))
     d.full_doi
   end
@@ -164,7 +153,9 @@ module Publishing
     td['publication'].merge!(data)
 
     ## update molecule tag
-    if self.is_a?(Sample)
+    # Not for a product of a scheme-only reaction: its DOI is never registered, and
+    # the molecule would link to it as published here first.
+    if self.is_a?(Sample) && !publication&.scheme_only
       mt = self.molecule.tag
       mt_data = mt.taggable_data || {}
       # chemotion_first unless already chemotion_first
@@ -361,34 +352,153 @@ module Publishing
     end
   end
 
-  # remove doi link if molecule changes
+  # A reserved DOI encodes the element's structure -- a sample's inchikey, a
+  # reaction's product rinchikey, an analysis' ontology term -- so it stops
+  # describing the element the moment that structure is edited. Release the
+  # stale reservation and, when a publication is depending on it, put a
+  # matching one in its place.
   def check_doi
     d = self.doi
-    return true unless d
-    if self.is_a?(Sample) && molecule_id_changed?
-      d.update!(doiable: nil)
-      self.untag_reserved_suffix
+    return true if d.nil? || doi_current?(d)
+    # a sample only invalidates its reservation by changing structure
+    return true if self.is_a?(Sample) && !molecule_id_changed?
+    return true if self.is_a?(Container) && !analysis_doi_resyncable?
 
-    elsif self.is_a?(Reaction) && (d.inchikey.tr('reaction/', '') != self.products_short_rinchikey_trimmed)
-      d.update!(doiable: nil)
-      self.untag_reserved_suffix
-      self.products.each do |s|
-        sd = s.doi
-        sd.update!(doiable: nil) unless sd.nil?
-        s.untag_reserved_suffix
-      end
-    elsif self.is_a?(Container)
-      if self.container_type == 'analysis' && self.publication&.state != 'completed'
-        if self.extended_metadata['kind']&.delete(' ') != d.analysis_type
-          unassociate_doi(d)
-        end
-      end
-    end
+    resync_doi(d)
+    # the reaction's key is built from its products, so theirs moved too
+    self.products.each(&:resync_doi) if self.is_a?(Reaction)
     true
+  end
+
+  # An analysis keeps whatever it was published with once the submission is out
+  # the door.
+  def analysis_doi_resyncable?
+    self.container_type == 'analysis' && self.publication&.state != Publication::STATE_COMPLETED
+  end
+
+  # The inchikey a fresh reservation for this element would carry.
+  def doi_inchikey
+    case self
+    when Sample then self.molecule&.inchikey
+    when Reaction
+      rinchikey = self.products_short_rinchikey_trimmed
+      "reaction/#{rinchikey}" if rinchikey.present?
+    end
+  end
+
+  # Whether a DOI reserved for this element goes under Doi.scheme_only_key: it is published
+  # scheme-only, or about to be, as a product of a scheme-only reaction or an analysis of one.
+  # Looked up rather than read through the associations: a reservation is often made just before
+  # the publication is created, and a cached empty association would hide it from later reads.
+  def scheme_only_doi?
+    return false if is_a?(Collection)
+
+    pub = Publication.find_by(element: self)
+    return pub.scheme_only if pub
+
+    case self
+    when Sample then Publication.where(element_type: 'Reaction', element_id: reactions.select(:id)).any?(&:scheme_only)
+    when Container then (root = root_element).respond_to?(:scheme_only_doi?) && root.scheme_only_doi?
+    else false
+    end
+  end
+
+  # Doi.create_for_analysis! falls back to 'nd' for a blank kind; mirror that
+  # here so a kind-less analysis does not look permanently out of date.
+  def doi_analysis_type
+    self.extended_metadata['kind'].to_s.delete(' ').presence || 'nd'
+  end
+
+  # Does the reservation still describe the element?
+  def doi_current?(reserved = self.doi)
+    return false if reserved.nil?
+    return reserved.analysis_type == doi_analysis_type if self.is_a?(Container)
+
+    ik = doi_inchikey
+    # nothing to compare against yet -- leave the reservation alone
+    ik.blank? || Doi.structure_key(reserved.inchikey) == ik
+  end
+
+  # A registered DOI is DataCite's to keep, not ours to hand back.
+  def doi_registered?(reserved = self.doi)
+    reserved.present? && (reserved.minted? || reserved.minted_at.present?)
+  end
+
+  # Drop a DOI reservation that no longer matches this element, then reserve a
+  # replacement if a publication is depending on it.
+  #
+  # Releasing on its own is enough for a draft -- it gets a fresh reservation
+  # from #reserve_suffix when it is submitted. A published element is
+  # different: publications.doi_id points at the very row being released, while
+  # #doi resolves through `has_one :doi, as: :doiable`. Releasing without
+  # replacing leaves the publication pointing at an orphan and the element
+  # rendering with no DOI at all.
+  def resync_doi(stale = self.doi)
+    return if stale.nil? || doi_current?(stale) || doi_registered?(stale)
+
+    if self.is_a?(Container)
+      unassociate_doi(stale)
+    else
+      stale.update!(doiable: nil)
+      untag_reserved_suffix
+    end
+    # `has_one :doi, as: :doiable` autosaves on after_save: left loaded, it
+    # writes the owner back onto the row we just released and the detach never
+    # reaches the database.
+    self.association(:doi).reset
+
+    pub = self.publication
+    return if pub.nil? || pub.state == Publication::STATE_COMPLETED
+
+    reserve_replacement_doi(pub)
+  rescue StandardError => e
+    # a DOI reservation must never abort the save that triggered it
+    Rails.logger.error("check_doi: no replacement DOI for #{self.class.name}/#{self.id}: #{e.message}")
+  end
+
+  def reserve_replacement_doi(pub)
+    if self.is_a?(Container)
+      fresh = Doi.create_for_analysis!(self)
+      pub.update!(doi: fresh)
+      tag_reserved_doi(fresh.full_doi)
+      return
+    end
+
+    pub.update!(doi: Doi.create_for_element!(self, doi_inchikey))
+    self.association(:doi).reload
+    resync_analyses_dois
+    tag_reserved_suffix(self.analyses)
+  end
+
+  # The analyses' suffixes are built from the element's key as well, so they
+  # move with it. Not #reserve_suffix_analyses: that lets Doi.create_for_analysis!
+  # derive the key from `analysis.root_element`, which re-reads this element
+  # from the database -- still the pre-edit structure while we sit in its
+  # before_save.
+  def resync_analyses_dois
+    ik = doi_inchikey
+
+    self.analyses.order(:id).each do |analysis|
+      stale = analysis.doi
+      next if stale && Doi.structure_key(stale.inchikey) == ik && stale.analysis_type == analysis.doi_analysis_type
+      next if doi_registered?(stale)
+
+      stale&.update!(doiable: nil)
+      fresh = Doi.create_for_analysis!(analysis, ik)
+      analysis.publication&.update!(doi: fresh)
+    end
   end
 
   def auto_set_short_label_version
     self.short_label = get_new_version_short_label
+  end
+
+  ## for Container -- counterpart of #unassociate_doi. Assigns extended_metadata
+  ## in place because this runs inside the container's own before_save.
+  def tag_reserved_doi(full_doi)
+    at = self.tag
+    at.update!(taggable_data: (at.taggable_data || {}).merge(reserved_doi: full_doi))
+    self.extended_metadata['reserved_doi'] = full_doi
   end
 
   ## for Container

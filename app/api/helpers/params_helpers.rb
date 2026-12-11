@@ -223,15 +223,55 @@ module ParamsHelpers
   end
 
   # Back to page one if the clicked page number > total page number
-  def reset_pagination_page(scope)
+  #
+  # `count_scope` lets a caller hand over a cheaper relation that selects the very
+  # same rows as `scope`, e.g. one without decorating `LEFT JOIN LATERAL ... ON true`
+  # sub-selects, which can never add or drop a row but are paid for on every counted row.
+  def reset_pagination_page(scope, count_scope = nil)
+    clamp_per_page!
+    clamp_offset!
+
     your_page = params[:page]
     per_page_recs = params[:per_page].to_i
     return if your_page.nil? || your_page <= 1 || per_page_recs <= 0
 
-    total_recs = scope.except(:select, :order).count
-    total_page = (total_recs.to_f / per_page_recs).ceil
+    total_recs = (count_scope || scope).except(:select, :order).count
+    # Kaminari pads by `offset`, so that many rows are not on any page.
+    total_page = ((total_recs - params[:offset].to_i).to_f / per_page_recs).ceil
 
     params[:page] = 1 if total_recs.positive? && your_page > total_page
+  end
+
+  # Kaminari's `paginate` calls `.per(per_page)`; per_page == 0 makes `total_pages`
+  # divide by zero (FloatDomainError -> ZeroPerPageOperation). Coerce an explicit
+  # non-positive value (only reachable from crawlers/fuzzers, never the UI) to the
+  # default page size so junk input behaves like an omitted param.
+  def clamp_per_page!
+    params[:per_page] = 10 if params[:per_page] && params[:per_page].to_i < 1
+  end
+
+  # Far past any listing, yet small enough that Kaminari can add page * per_page to it and stay
+  # within PostgreSQL's bigint OFFSET.
+  MAX_OFFSET = (2**31) - 1
+
+  # No `paginate` route declares `offset`, so grape-kaminari's paginate helper hands the raw value
+  # to Kaminari's `padding`, which raises ArgumentError for a negative one. Like clamp_per_page!,
+  # treat a value that is not a non-negative integer as an omitted param. A larger one than
+  # MAX_OFFSET is lowered to it, as one past bigint raised ActiveRecord::RangeError.
+  def clamp_offset!
+    offset = params[:offset]
+    return if offset.nil?
+
+    params[:offset] = offset.to_s.match?(/\A\d+\z/) ? [offset.to_i, MAX_OFFSET].min : 0
+  end
+
+  # Clamps per_page to the route's `paginate ... max_per_page:`, which nothing else enforces: the
+  # api-pagination DSL in effect only records it (or answers 400 under enforce_max_per_page), and
+  # grape-kaminari's paginate helper pages with params[:per_page] as given. Call it before
+  # reset_pagination_page, which reads per_page too.
+  def cap_per_page!
+    max = route_setting(:max_per_page)
+    params[:per_page] = max if max && params[:per_page].to_i > max
   end
 end
 # rubocop:enable Metrics/ModuleLength, Metrics/BlockLength

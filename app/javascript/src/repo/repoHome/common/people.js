@@ -35,7 +35,7 @@ const RorLink = ({ rorId }) => {
 
   return (
     <a href={`https://ror.org/${rorId}`} target="_blank" rel="noopener noreferrer" onClick={handleOnClick} title={`ROR ID: ${rorId}`}>
-      <img src="/images/ror-icon-rgb.svg" className="ror-logo" alt="ROR ID" style={{ height: '16px', marginLeft: '3px' }} />
+      <img src="/logos/ror-icon-rgb.svg" className="ror-logo" alt="ROR ID" style={{ height: '16px', marginLeft: '3px' }} />
     </a>
   );
 };

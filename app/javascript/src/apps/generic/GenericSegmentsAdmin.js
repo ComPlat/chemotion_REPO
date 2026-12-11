@@ -12,7 +12,10 @@ import GenericElsFetcher from 'src/fetchers/GenericElsFetcher';
 import GenericKlassFetcher from 'src/fetchers/GenericKlassFetcher';
 import LoadingActions from 'src/stores/alt/actions/LoadingActions';
 import { GenericMenu, Unauthorized } from 'src/apps/generic/GenericUtils';
-import { notification, submit } from 'src/apps/generic/Utils';
+import { notification, submit, mergeDoiStates } from 'src/apps/generic/Utils';
+// import CollaboratorFetcher from 'src/repo/fetchers/CollaboratorFetcher';
+import LabimotionDoiFetcher from 'src/fetchers/LabimotionDoiFetcher';
+import DoiRegCell from 'src/repo/generic/DoiRenderer';
 
 const FN_ID = 'GenericSegments';
 
@@ -46,14 +49,16 @@ export default class GenericSegmentsAdmin extends React.Component {
     const fetchData = async () => {
       LoadingActions.start();
       try {
-        const [segmentResult, klassResult, userResult] = await Promise.all([
+        const [segmentResult, klassResult, userResult, doiStates] = await Promise.all([
           GenericSgsFetcher.listSegmentKlass(),
           GenericElsFetcher.fetchElementKlasses(),
-          UsersFetcher.fetchCurrentUser()
+          UsersFetcher.fetchCurrentUser(),
+          // Tolerate a DOI-less host: the grid still renders, just without state.
+          LabimotionDoiFetcher.fetchStates('segment').catch(() => ({})),
         ]);
         const klasses = klassResult.error ? [] : klassResult?.klass?.sort((a, b) => a.place - b.place) || [];
         this.setState({
-          elements: segmentResult.error ? [] : segmentResult.klass,
+          elements: segmentResult.error ? [] : mergeDoiStates(segmentResult.klass, doiStates),
           klasses,
           currentUser: userResult.error ? {} : userResult.user
         });
@@ -302,8 +307,14 @@ export default class GenericSegmentsAdmin extends React.Component {
 
   fetchElements() {
     LoadingActions.start();
-    GenericSgsFetcher.listSegmentKlass().then((result) => {
-      this.setState({ elements: result.klass }, () => LoadingActions.stop());
+    Promise.all([
+      GenericSgsFetcher.listSegmentKlass(),
+      // Tolerate a DOI-less host: the grid still renders, just without state.
+      LabimotionDoiFetcher.fetchStates('segment').catch(() => ({})),
+    ]).then(([result, states]) => {
+      this.setState({ elements: mergeDoiStates(result.klass, states) });
+    }).finally(() => {
+      LoadingActions.stop();
     });
   }
 
@@ -353,6 +364,7 @@ export default class GenericSegmentsAdmin extends React.Component {
           revisions: this.state.revisions,
         }}
         refSource={{ currentUser }}
+        regComp={{ doi: DoiRegCell }}
       />
     );
   }

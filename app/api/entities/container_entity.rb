@@ -34,6 +34,17 @@ module Entities
       end
     end
 
+    # `children` carries no ORDER BY, so rows come back in heap order and an
+    # analysis jumps position whenever it is updated (publishing and reviewing
+    # both rewrite extended_metadata). Sort by the user-set `index`, then by id:
+    # reaction analyses have no index, which leaves them in creation order.
+    def children
+      object.children.sort_by do |child|
+        index = Integer(child.extended_metadata&.fetch('index', nil).to_s, exception: false)
+        [index ? 0 : 1, index.to_i, child.id.to_i]
+      end
+    end
+
     # rubocop:disable Metrics/AbcSize
     def extended_metadata
       return unless object.extended_metadata

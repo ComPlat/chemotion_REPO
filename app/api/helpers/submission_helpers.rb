@@ -3,6 +3,7 @@
 # A helper for submission
 module SubmissionHelpers
   extend Grape::API::Helpers
+  include EmbargoHelpers
 
   def tag_as_submitted(element)
     return unless element.is_a?(Sample) || element.is_a?(Reaction)
@@ -15,6 +16,16 @@ module SubmissionHelpers
   rescue StandardError => e
     Publication.repo_log_exception(e, { element: element&.id })
     nil
+  end
+
+  # The job refuses a second submission too, but only after the request has
+  # answered: the submitter was told it was being processed, and the failed
+  # job stayed behind in the queue. A detail view opened before the first
+  # submission went through still offers the Submit button.
+  def refuse_resubmission(element, label = "#{element.class.name} #{element.short_label}")
+    return unless Repo::Submission.in_review_publication(element.class.name, element)
+
+    error!("#{label} already has a submission awaiting review", 409)
   end
 
   def reserve_reaction_dois(reaction, analysis_set, analysis_set_ids)
@@ -65,21 +76,37 @@ module SubmissionHelpers
     nil
   end
 
+  # A submission goes into a new bundle (0), none (-1 or missing), or one the
+  # embargo list offers the submitter: their own, or one they submit to with others.
+  def validate_embargo_choice(embargo_id)
+    return unless embargo_id.to_i.positive?
+
+    return if current_user.publication_embargo_collection&.children&.exists?(id: embargo_id)
+    return if ext_embargo_list(current_user.id).include?(embargo_id.to_i)
+
+    error!('You may not submit to this embargo bundle', 403)
+  end
+
   def perform_method
     Rails.env.production? ? :perform_later : :perform_now
   end
 
   def send_message_and_tag(element, user)
     tag_as_submitted(element)
+    notify_submitting(user, "Your submission for #{element.class.name} [#{element.short_label}] " \
+                            'is currently being processed. You will recieve a notification upon completion.')
+    element.reload
+  rescue StandardError => e
+    Publication.repo_log_exception(e, { element: element&.id, user: user&.id })
+  end
+
+  def notify_submitting(user, text)
     Message.create_msg_notification(
       channel_id: Channel.find_by(subject: Channel::SUBMITTING)&.id,
       message_from: user.id,
       autoDismiss: 5,
-      message_content: { 'data': "Your submission for #{element.class.name} [#{element.short_label}] is currently being processed. You will recieve a notification upon completion." },
+      message_content: { data: text },
     )
-    element.reload
-  rescue StandardError => e
-    Publication.repo_log_exception(e, { element: element&.id, user: user&.id })
   end
 
   # def concat_author_ids(coauthors = params[:coauthors])

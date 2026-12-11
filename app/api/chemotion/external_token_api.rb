@@ -12,7 +12,7 @@ module Chemotion
         error!('Service temporarily unavailable', default_status)
       end
 
-      # NMRXiv callback helpers
+      # nmrXiv callback helpers
       def validate_callback_token!
         token = request.headers['Authorization']&.gsub(/^Bearer\s+/, '')
 
@@ -169,7 +169,7 @@ module Chemotion
         status 204
       end
 
-      desc 'Get user projects from NMRXiv'
+      desc 'Get user projects from nmrXiv'
       params do
         requires :provider, type: String, values: ['nmrxiv']
       end
@@ -200,18 +200,18 @@ module Chemotion
         handle_service_error("External API error: #{e.message}")
       end
 
-      # NMRXiv callback endpoint for status updates
+      # nmrXiv callback endpoint for status updates
       namespace :nmrxiv do
         namespace :callback do
           route_param :publication_id, type: Integer, desc: 'Publication ID' do
-            desc 'Receive callback from NMRXiv about upload status'
+            desc 'Receive callback from nmrXiv about upload status'
             params do
               requires :status, type: String, desc: 'Upload status (success, error, processing, etc.)', values: %w[success error processing failed completed]
-              optional :message, type: String, desc: 'Status message from NMRXiv'
-              optional :nmrxiv_id, type: String, desc: 'NMRXiv internal ID for the upload'
-              optional :nmrxiv_url, type: String, desc: 'URL to the published data on NMRXiv'
+              optional :message, type: String, desc: 'Status message from nmrXiv'
+              optional :nmrxiv_id, type: String, desc: 'nmrXiv internal ID for the upload'
+              optional :nmrxiv_url, type: String, desc: 'URL to the published data on nmrXiv'
               optional :error_details, type: String, desc: 'Detailed error information if status is error'
-              optional :metadata, type: Hash, desc: 'Additional metadata from NMRXiv'
+              optional :metadata, type: Hash, desc: 'Additional metadata from nmrXiv'
             end
             post do
               # Skip authentication and use token validation for callbacks
@@ -221,7 +221,7 @@ module Chemotion
               publication = find_publication!
 
               # Log the callback
-              nmrxiv_logger.info("[CALLBACK_RECEIVED] Publication ID: #{publication.id}, Status: #{params[:status]}, NMRXiv ID: #{params[:nmrxiv_id]}, Message: #{params[:message]}")
+              nmrxiv_logger.info("[CALLBACK_RECEIVED] Publication ID: #{publication.id}, Status: #{params[:status]}, nmrXiv ID: #{params[:nmrxiv_id]}, Message: #{params[:message]}")
 
               # Process the callback
               result = NmrxivCallbackService.new(publication).process_callback(

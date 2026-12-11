@@ -31,7 +31,13 @@ class PubchemCidJob < ApplicationJob
       # end
 
       ## This updates both the molecule cid and names
-      pb_info = Chemotion::PubchemService.molecule_info_from_inchikeys(iks)
+      pb_info = begin
+        Chemotion::PubchemService.molecule_info_from_inchikeys(iks)
+      rescue StandardError => e
+        Rails.logger.error ["PubchemCidJob batch failed for inchikeys: #{iks}",
+                             e.message, *e.backtrace].join($INPUT_RECORD_SEPARATOR)
+        []
+      end
       pb_info.each do |obj|
         m = Molecule.find_by(inchikey: obj[:inchikey], is_partial: false)
         m.update_columns(iupac_name: obj[:iupac_name]) if m.iupac_name.blank?

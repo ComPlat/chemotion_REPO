@@ -11,7 +11,7 @@ describe Chemotion::InventoryAPI do
     let(:params) do
       {
         'prefix' => 'BNC',
-        'name' => 'Bräse North Camp',
+        'name' => 'Example North Camp',
         'counter' => 0,
         'collection_ids' => [collection.id],
       }
@@ -20,7 +20,7 @@ describe Chemotion::InventoryAPI do
     let(:expected_response) do
       Inventory.create_or_update_inventory_label(
         'BNC',
-        'Bräse North Camp',
+        'Example North Camp',
         0,
         [collection.id],
         user.id,

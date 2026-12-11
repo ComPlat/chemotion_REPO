@@ -7,6 +7,7 @@ import {
 } from 'react-bootstrap';
 import PropTypes from 'prop-types';
 import RepoMetadataModal from 'src/repo/chemrepo/common/RepoMetadataModal';
+import RepoRegenerateThumbnailsBtn from 'src/repo/chemrepo/common/RepoRegenerateThumbnailsBtn';
 import RepoReviewAuthorsModal from 'src/repo/chemrepo/common/RepoReviewAuthorsModal';
 import RepoUserLabelModal from 'src/repo/chemrepo/common/RepoUserLabelModal';
 
@@ -37,10 +38,14 @@ const showButton = (btn, func, pubState, review_info) => {
       btnIcon = 'fa fa-play';
       btnTooltip = 'Submit for publication';
       break;
-    case 'Decline':
+    case 'Decline': {
       btnBsStyle = 'outline-dark';
       btnIcon = 'fa fa-eject';
-      if (review_info?.review_level === 2) {
+      // In the `reviewed` state the button belongs to the submitter (withdraw),
+      // in `pending` it is the reviewer's reject. review_level alone cannot tell
+      // them apart: a submitter who is also a global reviewer gets level 3.
+      const ownSubmission = review_info?.submitter === true && pubState === 'reviewed';
+      if (ownSubmission || review_info?.review_level === 2) {
         btnTooltip = 'Withdraw publication';
         title = 'Withdraw';
       } else if (review_info?.review_level === 3) {
@@ -48,6 +53,7 @@ const showButton = (btn, func, pubState, review_info) => {
         title = 'Reject';
       }
       break;
+    }
     case 'Revert':
       btnBsStyle = 'outline-dark';
       btnIcon = 'fa fa-undo';
@@ -62,13 +68,17 @@ const showButton = (btn, func, pubState, review_info) => {
   const isGroupLeader = review_info?.groupleader === true && review_info?.preapproved !== true;
 
   let shouldShow = false;
-  if (isGroupLeader) {
+  // The submitter rule comes first: a publication back in `reviewed` is theirs to
+  // resubmit or withdraw, even when they also hold a reviewer or group-leader
+  // role. Neither of those roles has an action in `reviewed`, so an exclusive
+  // chain would leave such a user with no buttons at all.
+  if (isSubmitter && pubState === 'reviewed') {
+    shouldShow = btn === 'Submit' || btn === 'Decline';
+  } else if (isGroupLeader) {
     shouldShow = pubState === 'pending' && btn !== 'Submit' && btn !== 'Revert' && btn !== 'Accept' && btn !== 'Decline';
   } else if (isReviewer) {
     shouldShow = (pubState === 'pending' && (btn === 'Decline' || btn === 'Review' || btn === 'Accept'))
       || (pubState === 'accepted' && btn === 'Revert');
-  } else if (isSubmitter) {
-    shouldShow = pubState === 'reviewed' && (btn === 'Submit' || btn === 'Decline');
   }
 
   return shouldShow ? (
@@ -109,6 +119,7 @@ const showCommentButton = (btn, func, currComment) => {
 };
 
 function RepoReviewButtonBar(props) {
+  const { element, review_info: reviewInfo } = props;
   let authorModel = '';
 
   if (props?.review_info?.groupleader !== true) {
@@ -117,7 +128,6 @@ function RepoReviewButtonBar(props) {
         element={props.element}
         isEmbargo={false}
         leaders={props.review_info?.leaders || []}
-        schemeOnly={props.schemeOnly}
         taggData={props.taggData}
       />
     );
@@ -138,6 +148,12 @@ function RepoReviewButtonBar(props) {
         elementType={props.element.elementType.toLowerCase()}
       />
       {props.canClose === true && <RepoUserLabelModal element={props.element} />}
+      {reviewInfo?.review_level === 3 && (
+        <RepoRegenerateThumbnailsBtn
+          elementType={element.elementType}
+          elementId={element.id}
+        />
+      )}
     </ButtonToolbar>)
 };
 
@@ -152,7 +168,6 @@ RepoReviewButtonBar.propTypes = {
   review_info: PropTypes.object,
   showComment: PropTypes.bool,
   canClose: PropTypes.bool,
-  schemeOnly: PropTypes.bool,
   pubState: PropTypes.string,
   currComment: PropTypes.object,
   taggData: PropTypes.object
@@ -164,7 +179,6 @@ RepoReviewButtonBar.defaultProps = {
   buttonFunc: () => { },
   review_info: {},
   showComment: true,
-  schemeOnly: false,
   pubState: '',
   currComment: {},
   taggData: {},

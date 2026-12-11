@@ -48,7 +48,7 @@ const Serials = ({ template, selMolSerials }) => {
       <Form.Control
         value={serial.value}
         placeholder="xx"
-        onChange={(e) => changeInput(serial.mol, e)}
+        onChange={changeInput(serial.mol)}
       />
     );
   }

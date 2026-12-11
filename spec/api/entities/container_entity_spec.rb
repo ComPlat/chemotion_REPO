@@ -27,6 +27,23 @@ describe Entities::ContainerEntity do
       end
     end
 
+    context 'when the database returns the children out of creation order' do
+      let(:datasets) { Array.new(3) { container.children.create!(container_type: 'dataset') } }
+
+      before { allow(container).to receive(:children).and_return(datasets.reverse) }
+
+      it 'keeps the children in creation order' do
+        expect(grape_entity_as_hash[:children].pluck(:id)).to eq(datasets.map(&:id))
+      end
+
+      it 'puts indexed children first, by index' do
+        datasets[2].extended_metadata = { 'index' => '0' }
+        datasets[1].extended_metadata = { 'index' => '1' }
+
+        expect(grape_entity_as_hash[:children].pluck(:id)).to eq(datasets.values_at(2, 1, 0).map(&:id))
+      end
+    end
+
     context 'with a dataset container entry' do
       let(:container) { create(:analysis_container, container_type: 'dataset') }
 

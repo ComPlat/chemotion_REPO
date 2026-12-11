@@ -1,7 +1,7 @@
 import React from 'react';
 import QuillViewer from 'src/components/QuillViewer';
 import PropTypes from 'prop-types';
-import { getAttachmentFromContainer } from 'src/utilities/imageHelper';
+import { containerHasFiles, getAttachmentFromContainer } from 'src/utilities/imageHelper';
 import ImageModal from 'src/components/common/ImageModal';
 import { Button } from 'react-bootstrap';
 
@@ -112,6 +112,7 @@ export default class Header extends React.Component {
     return (
       <ImageModal
         attachment={attachment}
+        hasFiles={containerHasFiles(container)}
         popObject={{
           title: container.name,
         }}

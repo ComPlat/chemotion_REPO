@@ -517,35 +517,36 @@ module Chemotion
       post 'regenerate_edited_spectrum' do
         pm = to_rails_snake_case(params)
 
-        molfile = pm[:molfile]
-        t_molfile = Tempfile.create('molfile')
-        t_molfile.write(molfile)
-        t_molfile.rewind
+        # Without a block Tempfile.create yields a plain File, which has no
+        # #unlink and which nothing removes. The block form closes and deletes
+        # it, and still does so when the regeneration below raises.
+        Tempfile.create('molfile') do |t_molfile|
+          t_molfile.write(pm[:molfile])
+          t_molfile.rewind
 
-        Attachment.where(id: pm[:edited]).each do |att|
-          next unless writable?(att)
+          Attachment.where(id: pm[:edited]).each do |att|
+            next unless writable?(att)
 
-          remove_duplicated(att)
+            remove_duplicated(att)
 
-          # TODO: do not use abs_path
-          result = Chemotion::Jcamp::RegenerateJcamp.spectrum(
-            att.abs_path, t_molfile.path
-          )
-          io = StringIO.new(result)
-          io.rewind
+            # TODO: do not use abs_path
+            result = Chemotion::Jcamp::RegenerateJcamp.spectrum(
+              att.abs_path, t_molfile.path
+            )
+            io = StringIO.new(result)
+            io.rewind
 
-          att.attachment_attacher.attach(
-            io,
-            metadata: {
-              'filename' => att.filename,
-              'mime_type' => att.content_type || 'chemical/x-jcamp-dx',
-            },
-          )
+            att.attachment_attacher.attach(
+              io,
+              metadata: {
+                'filename' => att.filename,
+                'mime_type' => att.content_type || 'chemical/x-jcamp-dx',
+              },
+            )
 
-          att.save!
+            att.save!
+          end
         end
-        t_molfile.close
-        t_molfile.unlink
 
         { status: true }
       end

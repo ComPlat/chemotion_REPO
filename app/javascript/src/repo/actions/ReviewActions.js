@@ -47,7 +47,7 @@ class ReviewActions {
   reviewPublish(id, type, comment, action, checklist, reviewComments) {
     return (dispatch) => { RepositoryFetcher.repoReviewPublish(id, type, comment, action, checklist, reviewComments)
       .then((result) => {
-        dispatch({ id :id, element: result[`${type}`], type: type, review: result.review, comment: comment, action: action, review_info: result.review_info })
+        dispatch({ id :id, element: result[`${type}`], type: type, review: result.review, comment: comment, action: action, review_info: result.review_info, published: result.published })
       }).catch((errorMessage) => {
         console.log(errorMessage);
         // Stop the loading overlay so a failed review action (e.g. a 500 on

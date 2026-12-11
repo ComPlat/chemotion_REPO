@@ -119,7 +119,7 @@ export default class ExternalTokensModal extends Component {
 
       if (response.ok) {
         this.showModalMessage(
-          'NMRXiv sync preference saved successfully!',
+          'nmrXiv sync preference saved successfully!',
           'success'
         );
       } else {
@@ -174,7 +174,7 @@ export default class ExternalTokensModal extends Component {
       console.log('Authentication response:', data);
       if (response.ok) {
         this.showModalMessage(
-          'Successfully authenticated with NMRXiv!',
+          'Successfully authenticated with nmrXiv!',
           'success'
         );
         this.fetchExternalTokens();
@@ -222,7 +222,7 @@ export default class ExternalTokensModal extends Component {
     this.setState({ tokenLoading: true });
 
     try {
-      // First register with NMRXiv
+      // First register with nmrXiv
       const registerResponse = await fetch(
         'https://dev.nmrxiv.org/api/auth/register',
         {
@@ -243,7 +243,7 @@ export default class ExternalTokensModal extends Component {
 
       if (registerResponse.ok) {
         this.showModalMessage(
-          'Successfully registered with NMRXiv! Please check your email for verification.',
+          'Successfully registered with nmrXiv! Please check your email for verification.',
           'success'
         );
 
@@ -435,10 +435,10 @@ export default class ExternalTokensModal extends Component {
             </div>
           )}
 
-          {/* NMRXiv Token Card */}
+          {/* nmrXiv Token Card */}
           <Card border="info" className="mb-3">
             <Card.Header style={{ backgroundColor: '#e8f4f8', fontWeight: 600 }}>
-              <Card.Title style={{ marginBottom: 0 }}>NMRXiv Token</Card.Title>
+              <Card.Title style={{ marginBottom: 0 }}>nmrXiv Token</Card.Title>
             </Card.Header>
             <Card.Body style={{ padding: '20px 24px' }}>
               {nmrxivToken ? (
@@ -472,19 +472,19 @@ export default class ExternalTokensModal extends Component {
               ) : (
                 <div>
                   <p style={{ color: '#6c757d', marginBottom: '16px' }}>
-                    No NMRXiv token found. Please authenticate to get access to NMRXiv services.
+                    No nmrXiv token found. Please authenticate to get access to nmrXiv services.
                   </p>
 
                   {!isRegistering ? (
                     <div>
-                      <h5 style={{ marginBottom: '16px' }}>Login to NMRXiv</h5>
+                      <h5 style={{ marginBottom: '16px' }}>Login to nmrXiv</h5>
                       <Form>
                         <div style={styles.grid2Col}>
                           <Form.Group className="mb-3">
                             <Form.Label>Registered Email</Form.Label>
                             <Form.Control
                               type="text"
-                              placeholder="Enter your NMRXiv email"
+                              placeholder="Enter your nmrXiv email"
                               value={nmrxivCredentials.email}
                               onChange={e =>
                                 this.handleNmrxivCredentialsChange('email', e.target.value)
@@ -495,7 +495,7 @@ export default class ExternalTokensModal extends Component {
                             <Form.Label>Password</Form.Label>
                             <Form.Control
                               type="password"
-                              placeholder="Enter your NMRXiv password"
+                              placeholder="Enter your nmrXiv password"
                               value={nmrxivCredentials.password}
                               onChange={e =>
                                 this.handleNmrxivCredentialsChange('password', e.target.value)
@@ -523,7 +523,7 @@ export default class ExternalTokensModal extends Component {
                     </div>
                   ) : (
                     <div>
-                      <h5 style={{ marginBottom: '16px' }}>Register for NMRXiv</h5>
+                      <h5 style={{ marginBottom: '16px' }}>Register for nmrXiv</h5>
                       <Form>
                         <div style={styles.grid2Col}>
                           <Form.Group className="mb-3">
@@ -636,12 +636,12 @@ export default class ExternalTokensModal extends Component {
           {nmrxivToken && (
             <Card border="info" className="mb-3">
               <Card.Header style={{ backgroundColor: '#e8f4f8', fontWeight: 600 }}>
-                <Card.Title style={{ marginBottom: 0 }}>NMRXiv Publication Sync</Card.Title>
+                <Card.Title style={{ marginBottom: 0 }}>nmrXiv Publication Sync</Card.Title>
               </Card.Header>
               <Card.Body style={{ padding: '20px 24px' }}>
                 <p style={{ marginBottom: 0 }}>
-                  If you log in to NMRXiv and have an active token, your publication will be
-                  transferred to NMRXiv automatically once it is published. This process is
+                  If you log in to nmrXiv and have an active token, your publication will be
+                  transferred to nmrXiv automatically once it is published. This process is
                   automatic as long as your token is valid.
                 </p>
               </Card.Body>
@@ -655,12 +655,12 @@ export default class ExternalTokensModal extends Component {
             </Card.Header>
             <Card.Body style={{ padding: '20px 24px' }}>
               <p>
-                External tokens allow you to authenticate with third-party services like NMRXiv.
+                External tokens allow you to authenticate with third-party services like nmrXiv.
                 These tokens are securely encrypted and stored in our system.
               </p>
               <ul style={{ marginBottom: 0 }}>
                 <li>
-                  <strong>NMRXiv:</strong> Access to NMR data repository and analysis tools
+                  <strong>nmrXiv:</strong> Access to NMR data repository and analysis tools
                 </li>
                 <li>Tokens are automatically refreshed when possible</li>
                 <li>You can delete tokens at any time</li>

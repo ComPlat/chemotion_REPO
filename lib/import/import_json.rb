@@ -345,6 +345,10 @@ class Import::ImportJson
           attachable_type: 'Container'
         }
         attrib[:aasm_state] = att['aasm_state'] if att['aasm_state']
+        # Keep the sending server's timestamps, so a transferred analysis
+        # previews the same image it did before the transfer.
+        attrib[:created_at] = att['created_at'] if att['created_at']
+        attrib[:updated_at] = att['updated_at'] if att['updated_at']
         @new_attachments[att['identifier']] = Attachment.new(attrib)
       end
     end

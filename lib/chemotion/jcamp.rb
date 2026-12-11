@@ -458,4 +458,45 @@ module Chemotion
   end
 end
 
+# Chemotion module
+module Chemotion
+  # process Jcamp files
+  module Jcamp
+    # Isolate a single data block out of a multi-block jcamp
+    module Block
+      TITLE = /^\s*##TITLE\s*=/.freeze
+      BLOCK_END = /^\s*##END\s*=/.freeze
+      XYDATA = /^\s*##DATA\s+CLASS\s*=\s*XYDATA/i.freeze
+
+      # Return only the first XYDATA block of a chemspectra bundle.
+      #
+      # Chemspectra writes '##DATA TYPE=LINK' files that carry the spectrum next to peak
+      # tables, integrals and metadata. Parsers that honour the LINK wrapper surface it as
+      # an entry with no data of its own, which breaks consumers expecting a plain
+      # spectrum. Returns the input untouched when there is no XYDATA block to isolate.
+      def self.spectrum_only(data)
+        blocks(data.to_s).find { |block| block.match?(XYDATA) } || data
+      end
+
+      # Split into '##TITLE ... ##END' blocks. The LINK header opens a block that only
+      # closes at the very end of the file, so it is dropped by the next '##TITLE'.
+      def self.blocks(data)
+        found = []
+        current = nil
+        data.each_line do |line|
+          current = [] if line.match?(TITLE)
+          next if current.nil?
+
+          current << line
+          next unless line.match?(BLOCK_END)
+
+          found << current.join
+          current = nil
+        end
+        found
+      end
+    end
+  end
+end
+
 # rubocop:enable Metrics/BlockLength

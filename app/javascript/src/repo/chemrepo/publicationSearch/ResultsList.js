@@ -5,6 +5,11 @@ import {
 } from 'react-bootstrap';
 import { getFormattedISODate } from 'src/repo/chemrepo/date-utils';
 import RepoSvgZoomModal from 'src/repo/chemrepo/common/RepoSvgZoomModal';
+import RepoPaginationFooter from 'src/repo/chemrepo/common/RepoPaginationFooter';
+
+// Shown as the group of a Molecule Archive hit whose Compound Platform data
+// names none, as the former Molecule Archive page did.
+const DEFAULT_ARCHIVE_GROUP = 'Stefan Bräse Group';
 
 const xvialIndicator = (hit) => {
   const hasX = (hit.xvialCount || 0) > 0;
@@ -27,7 +32,16 @@ const xvialIndicator = (hit) => {
 
 const formatAuthor = (a) => a.name || [a.givenName, a.familyName].filter(Boolean).join(' ');
 
-const ResultRow = ({ hit, onClick, detailOpen }) => {
+// Composite key mirroring the one built in RepoPubl.js from the currently
+// displayed element, so the two can be compared directly. Prefixing with the
+// element type keeps reaction ids and molecule ids from colliding.
+const hitKeyOf = (hit) => {
+  if (hit.elementType === 'Reaction') return `Reaction-${hit.elementId}`;
+  if (hit.elementType === 'Sample') return `Sample-${hit.moleculeId}`;
+  return null;
+};
+
+const ResultRow = ({ hit, onClick, detailOpen, selectedHitId }) => {
   // In the narrow (detail-open) list the row shows a compact summary; the
   // expand toggle reveals the full metadata inline without leaving the list.
   const [expanded, setExpanded] = useState(false);
@@ -40,10 +54,33 @@ const ResultRow = ({ hit, onClick, detailOpen }) => {
     + (overflowCount > 0 ? `; … +${overflowCount} more` : '');
   const publishedOn = getFormattedISODate(hit.publishedAt);
   const clickable = typeof onClick === 'function';
+  const isSelected = !!selectedHitId && hitKeyOf(hit) === selectedHitId;
+  const rowClassName = [
+    'repo-search-result-row',
+    detailOpen && 'is-detail-open',
+    clickable && 'cursor-pointer',
+    isSelected && 'is-selected',
+  ]
+    .filter(Boolean)
+    .join(' ');
   const handleClick = clickable ? () => onClick(hit) : undefined;
-  const handleKey = clickable
-    ? (e) => { if (e.key === 'Enter' || e.key === ' ') onClick(hit); }
-    : undefined;
+  // Keyboard and screen-reader users open the row through this button; the
+  // row itself stays a plain list item, since a row acting as a button may
+  // not contain the links and buttons it holds. It appears when focused.
+  const openLabel = `Open ${hit.elementType || 'publication'} ${hit.chemotionId || hit.title || ''}`.trim();
+  const openButton = clickable && (
+    <button
+      type="button"
+      className="visually-hidden-focusable repo-search-result-open"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick(hit);
+      }}
+      aria-current={isSelected ? 'true' : undefined}
+    >
+      {openLabel}
+    </button>
+  );
 
   // The expanded ("more") info shows the contributor's full name and, when
   // available, their affiliation on its own line below.
@@ -86,6 +123,23 @@ const ResultRow = ({ hit, onClick, detailOpen }) => {
     </OverlayTrigger>
   );
 
+  // Molecule Archive samples: who provided the physical sample, and their
+  // group, from the Compound Platform data. Provided by only when known; the
+  // group is always shown, falling back to DEFAULT_ARCHIVE_GROUP.
+  const { providedBy, group } = (hit.moleculeArchive && hit.archive) || {};
+  const providedByLine = providedBy && (
+    <div className="repo-result-meta">
+      <strong>Provided by: </strong>
+      {providedBy}
+    </div>
+  );
+  const groupLine = hit.moleculeArchive && (
+    <div className="repo-result-meta">
+      <strong>Group: </strong>
+      {group || DEFAULT_ARCHIVE_GROUP}
+    </div>
+  );
+
   const publishedLine = publishedOn && (
     <div className="repo-result-meta">
       <strong>Published on: </strong>
@@ -103,7 +157,8 @@ const ResultRow = ({ hit, onClick, detailOpen }) => {
     </div>
   );
 
-  const doiLine = hit.doi && (
+  // A scheme-only reaction's DOI is reserved but never registered at DataCite.
+  const doiLine = hit.doi && !hit.schemeOnly && (
     <div className="repo-result-meta">
       <strong>DOI: </strong>
       {detailOpen ? (
@@ -124,6 +179,17 @@ const ResultRow = ({ hit, onClick, detailOpen }) => {
         <i className={elementIcon} aria-hidden="true" />
         <span className="visually-hidden">{hit.elementType}</span>
       </Badge>
+      {hit.moleculeArchive && (
+        <span
+          className="repo-result-archive-badge"
+          title="Molecule Archive: a physical sample is available"
+        >
+          <img
+            src="/logos/molecule-archive-logo-MS-weiss.svg"
+            alt="Molecule Archive"
+          />
+        </span>
+      )}
       {contributorBadge}
       {hit.chemotionId && (
         <span className="badge bg-light text-dark border">{hit.chemotionId}</span>
@@ -184,13 +250,10 @@ const ResultRow = ({ hit, onClick, detailOpen }) => {
   ) : null;
 
   return (
-    <li
-      className={`repo-search-result-row${detailOpen ? ' is-detail-open' : ''}${clickable ? ' cursor-pointer' : ''}`}
-      role={clickable ? 'button' : undefined}
-      tabIndex={clickable ? 0 : undefined}
-      onClick={handleClick}
-      onKeyPress={handleKey}
-    >
+    // The row click is a mouse shortcut for the open button above.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
+    <li className={rowClassName} onClick={handleClick}>
+      {openButton}
       <div className="repo-search-result-row-top d-flex gap-3">
         <div className="repo-search-result-thumb flex-shrink-0">
           {hit.svgPath && (
@@ -211,12 +274,14 @@ const ResultRow = ({ hit, onClick, detailOpen }) => {
           )}
         </div>
         {!detailOpen && (
-          <div className="flex-grow-1 min-w-0">
+          <div className="repo-search-result-meta-col flex-grow-1 min-w-0">
             {badgesRow}
             {contributorLine}
             {publishedLine}
             {authorsLine}
             {doiLine}
+            {providedByLine}
+            {groupLine}
           </div>
         )}
       </div>
@@ -229,6 +294,8 @@ const ResultRow = ({ hit, onClick, detailOpen }) => {
               {publishedLine}
               {authorsLine}
               {doiLine}
+              {providedByLine}
+              {groupLine}
             </>
           )}
         </div>
@@ -258,17 +325,22 @@ ResultRow.propTypes = {
     schemeOnly: PropTypes.bool,
     xvialCount: PropTypes.number,
     xvialCom: PropTypes.number,
+    moleculeArchive: PropTypes.bool,
+    archive: PropTypes.shape({
+      providedBy: PropTypes.string,
+      group: PropTypes.string,
+    }),
   }).isRequired,
   onClick: PropTypes.func,
   detailOpen: PropTypes.bool,
+  selectedHitId: PropTypes.string,
 };
 
 ResultRow.defaultProps = {
   onClick: null,
   detailOpen: false,
+  selectedHitId: null,
 };
-
-const PER_PAGE_OPTIONS = [10, 20, 50, 100];
 
 const ResultsList = ({
   results,
@@ -282,6 +354,7 @@ const ResultsList = ({
   sort,
   onResultClick,
   detailOpen,
+  selectedHitId,
   onTogglePanel,
   activeFilters,
 }) => {
@@ -331,56 +404,19 @@ const ResultsList = ({
             hit={hit}
             onClick={onResultClick}
             detailOpen={detailOpen}
+            selectedHitId={selectedHitId}
           />
         ))}
       </ul>
-      <div className="repo-search-footer">
-        <div className="d-flex align-items-center gap-2">
-          <label className="small mb-0" htmlFor="repo-search-per-page">
-            Show:
-          </label>
-          <select
-            id="repo-search-per-page"
-            className="form-select form-select-sm"
-            style={{ width: 'auto' }}
-            value={perPage}
-            disabled={loading}
-            onChange={(e) => onPerPageChange(parseInt(e.target.value, 10))}
-          >
-            {PER_PAGE_OPTIONS.map((n) => (
-              <option key={n} value={n}>{n}</option>
-            ))}
-          </select>
-          <span className="small">per page</span>
-        </div>
-        {totalPages > 1 && (
-          <div className="d-flex align-items-center gap-2">
-            <button
-              type="button"
-              className="btn btn-outline-secondary btn-sm"
-              disabled={page <= 1 || loading}
-              onClick={() => onPageChange(page - 1)}
-            >
-              <i className="fa fa-chevron-left" aria-hidden="true" />
-              {' '}
-              Prev
-            </button>
-            <span>
-              Page {page} of {totalPages}
-            </span>
-            <button
-              type="button"
-              className="btn btn-outline-secondary btn-sm"
-              disabled={page >= totalPages || loading}
-              onClick={() => onPageChange(page + 1)}
-            >
-              Next
-              {' '}
-              <i className="fa fa-chevron-right" aria-hidden="true" />
-            </button>
-          </div>
-        )}
-      </div>
+      <RepoPaginationFooter
+        idPrefix="repo-search"
+        page={page}
+        totalPages={totalPages}
+        perPage={perPage}
+        loading={loading}
+        onPageChange={onPageChange}
+        onPerPageChange={onPerPageChange}
+      />
     </div>
   );
 };
@@ -397,6 +433,7 @@ ResultsList.propTypes = {
   sort: PropTypes.string.isRequired,
   onResultClick: PropTypes.func,
   detailOpen: PropTypes.bool,
+  selectedHitId: PropTypes.string,
   onTogglePanel: PropTypes.func,
   activeFilters: PropTypes.bool,
 };
@@ -406,6 +443,7 @@ ResultsList.defaultProps = {
   loading: false,
   onResultClick: null,
   detailOpen: false,
+  selectedHitId: null,
   onTogglePanel: null,
   activeFilters: false,
 };

@@ -77,8 +77,6 @@ describe Chemotion::SampleAPI do
       }
     end
 
-    let(:subsamples) { Sample.where(name: %w[s1 s2]).where.not(id: [s1.id, s2.id]) }
-
     before do
       CollectionsSample.create!(sample: s1, collection: collection)
       CollectionsSample.create!(sample: s2, collection: collection)
@@ -88,8 +86,9 @@ describe Chemotion::SampleAPI do
 
     # TODO: Cleanup this
     it 'is able to split Samples into Subsamples' do
-      s3 = subsamples[0]
-      s4 = subsamples[1]
+      # by parent: the two subsamples come back in no particular order
+      s3 = s1.children.first
+      s4 = s2.children.first
       except_attr = %w[
         id created_at updated_at ancestry created_by
         short_label name external_label xref

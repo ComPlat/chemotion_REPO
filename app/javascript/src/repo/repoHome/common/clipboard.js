@@ -31,8 +31,13 @@ class ClipboardCopyBtn extends Component {
         placement="bottom"
         overlay={<Tooltip id="copy_clipboard">{this.props.tooltip || 'copy to clipboard'}</Tooltip>}
       >
-        <Button onClick={this.handleClick} size="xsm" variant="outline-dark">
-          <i className="fa fa-clipboard" />
+        <Button
+          onClick={this.handleClick}
+          size="xsm"
+          variant="outline-dark"
+          aria-label={this.props.tooltip || 'copy to clipboard'}
+        >
+          <i className="fa fa-clipboard" aria-hidden="true" />
         </Button>
       </OverlayTrigger>
     );

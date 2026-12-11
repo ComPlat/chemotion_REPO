@@ -164,3 +164,12 @@ export const submit = async (_action, _params) => {
   }
   return result;
 };
+
+// Tags each template klass row with its DOI lifecycle state (doi_reserved /
+// doi_released, keyed by klass id) so the designer grid can colour-code the DOI
+// icon. `states` is the map returned by LabimotionDoiFetcher.fetchStates.
+export const mergeDoiStates = (klasses, states) => (klasses || []).map((klass) => ({
+  ...klass,
+  doi_reserved: !!(states && states[klass.id] && states[klass.id].reserved),
+  doi_released: !!(states && states[klass.id] && states[klass.id].released),
+}));

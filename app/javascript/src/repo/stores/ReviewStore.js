@@ -94,10 +94,12 @@ class ReviewStore {
 
   handleGetElements(results) {
     const {
-      elements, page, perPage, pages, selectType, selectState, searchType, searchValue
+      elements, page, perPage, pages, totalElements, selectType, selectState, searchType, searchValue
     } = results;
     this.setState({
-      elements, page, perPage, pages, selectType, selectState, searchType, searchValue, showReviewModal: false, showCommentModal: false
+      elements, page, perPage, pages, totalElements,
+      selectType, selectState, searchType, searchValue,
+      showReviewModal: false, showCommentModal: false
     });
   }
 
@@ -144,6 +146,12 @@ class ReviewStore {
     // the embedded review list has no currentElement and must not be navigated.
     const reloadType = (results.type || '').toLowerCase();
     if (this.currentElement) {
+      if (results.published) {
+        // Accept published it right away (no embargo): the review page is gone, open the public one as its DOI does
+        const suffix = results.element?.doi?.suffix;
+        window.location = suffix ? `/inchikey/${suffix}` : '/home/publications';
+        return;
+      }
       if (reloadType === 'reaction') {
         ReviewActions.displayReviewReaction(results.id);
       } else if (reloadType === 'sample') {

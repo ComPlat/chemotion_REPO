@@ -1,6 +1,7 @@
 import React from 'react';
 import { Badge, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import uuid from 'uuid';
+import readableTextColor from 'src/utilities/colorContrast';
 
 function PublicLabels(_labels) {
   // eslint-disable-next-line react/destructuring-assignment
@@ -21,6 +22,7 @@ function PublicLabels(_labels) {
         bg="custom"
         style={{
           backgroundColor: _label.color,
+          color: readableTextColor(_label.color),
           borderRadius: _label.access_level === 2 ? '0.25em' : '10px',
         }}
       >

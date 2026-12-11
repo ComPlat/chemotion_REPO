@@ -107,7 +107,7 @@ module Chemotion
               citation_for_elements(params[:id], class_name),
               with_user_info: true,
             ),
-            publication: Publication.find_by(element: reaction) || {},
+            publication: Publication.find_by(element: reaction)&.seen_by(current_user) || {},
           }
         end
       end

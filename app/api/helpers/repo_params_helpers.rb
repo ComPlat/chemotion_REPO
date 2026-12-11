@@ -38,6 +38,21 @@ module RepoParamsHelpers
     requires :addGroupLead, type: Boolean, desc: 'add group lead as author'
   end
 
+  params :publish_bulk_params do
+    requires :elements, type: Array, desc: 'Samples and reactions to submit' do
+      requires :type, type: String, values: %w[Sample Reaction], desc: 'Element type'
+      requires :id, type: Integer, desc: 'Element Id'
+      requires :analysesIds, type: Array[Integer], desc: 'Selected analyses ids'
+      optional :refs, type: Array[Integer], default: [], desc: 'Selected references'
+    end
+    optional :coauthors, type: Array[Integer], default: [], desc: 'Co-author (User)'
+    optional :reviewers, type: Array[Integer], default: [], desc: 'reviewers (User)'
+    optional :embargo, type: Integer, desc: 'Embargo collection'
+    requires :license, type: String, values: Publication::LICENSES, desc: 'Creative Common License'
+    requires :addMe, type: Boolean, desc: 'add me as author'
+    requires :addGroupLead, type: Boolean, desc: 'add group lead as author'
+  end
+
   params :publish_reaction_scheme_params do
     requires :id, type: Integer, desc: 'Reaction Id'
     requires :temperature, type: Hash, desc: 'Temperature'
@@ -51,6 +66,7 @@ module RepoParamsHelpers
     requires :addMe, type: Boolean, desc: 'add me as author'
     requires :addGroupLead, type: Boolean, desc: 'add group lead as author'
     requires :schemeDesc, type: Boolean, desc: 'publish scheme'
+    optional :analysesIds, type: Array[Integer], default: [], desc: 'Selected analyses ids'
   end
 
   params :save_repo_authors_params do
@@ -61,6 +77,36 @@ module RepoParamsHelpers
       optional :creators, type: Array[Hash]
       optional :affiliations, type: Hash
       optional :contributors, type: Hash
+    end
+  end
+
+  # Either half may be left out, which leaves it as it is on every submission. The contributor is
+  # never replaced: only its affiliations are applied, to the submissions it already contributes.
+  params :bundle_authors_params do
+    optional :creators, type: Array, desc: 'Author list to apply to the whole bundle' do
+      requires :id, type: Integer, desc: 'User id of the author'
+      optional :affiliationIds, type: Array[Integer], default: [], desc: 'Affiliation ids'
+    end
+    optional :contributor, type: Hash, desc: 'Contributor whose affiliations to apply to the whole bundle' do
+      requires :id, type: Integer, desc: 'User id of the contributor; submissions with another one keep theirs'
+      optional :affiliationIds, type: Array[Integer], default: [], desc: 'Affiliation ids'
+    end
+    at_least_one_of :creators, :contributor
+  end
+
+  params :bundle_reference_params do
+    requires :collection_id, type: Integer, desc: 'Embargo Collection Id'
+    requires :ref, type: Hash, desc: 'Reference to put on every submission of the bundle' do
+      optional :id, type: Integer, desc: 'Literature id of a reference already in the bundle'
+      optional :doi, type: String, desc: 'DOI of a new reference'
+      optional :url, type: String, desc: 'URL of a new reference'
+      optional :title, type: String, desc: 'Title of a new reference'
+      optional :isbn, type: String, desc: 'ISBN of a new reference'
+      requires :litype, type: String, values: Repo::EmbargoReferences::LITYPES, desc: 'Citation type'
+      optional :refs, type: Hash, desc: 'Citation texts resolved from the DOI' do
+        optional :bibtex, type: String
+        optional :bibliography, type: String
+      end
     end
   end
 

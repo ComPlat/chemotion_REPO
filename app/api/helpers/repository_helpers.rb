@@ -34,15 +34,17 @@ module RepositoryHelpers
     raise
   end
 
+  # The DataCite XML of each publication of the submission. Returning from the loop would hand out
+  # the publications themselves, review and all.
   def metadata_preview(root_publication, current_user)
     mt = []
-    root_publication = root_publication
     publications = [root_publication] + root_publication.descendants
     publications.each do |pub|
       next if pub.element.nil?
 
       mt.push(element_type: pub.element_type, metadata_xml: pub.datacite_metadata_xml)
     end
+    { metadata: mt }
   rescue StandardError => e
     Publication.repo_log_exception(e, { root_publication: root_publication&.id, user_id: current_user&.id })
     { metadata: mt }

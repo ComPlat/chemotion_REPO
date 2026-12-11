@@ -5,12 +5,15 @@ import UserInfoIcon from 'src/apps/mydb/collections/UserInfoIcon';
 
 const UserInfosTooltip = forwardRef(({ users, ...tooltipProps }, ref) => (
   <Tooltip ref={ref} id="tooltip" {...tooltipProps}>
-    {users.map((user) => (
-      <div key={user.id} className="d-flex align-items-baseline gap-1">
-        <UserInfoIcon type={user.type} />
-        {user.name}
-      </div>
-    ))}
+    {users.map((entry) => {
+      const user = entry.user || entry;
+      return (
+        <div key={entry.id} className="d-flex align-items-baseline gap-1">
+          <UserInfoIcon type={user.type} />
+          {user.name}
+        </div>
+      );
+    })}
   </Tooltip>
 ));
 

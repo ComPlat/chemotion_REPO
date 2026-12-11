@@ -3,6 +3,7 @@ import ReviewStore from 'src/repo/stores/ReviewStore';
 import ReviewActions from 'src/repo/actions/ReviewActions';
 import RepoReactionDetails from 'src/repo/repoHome/RepoReactionDetails';
 import RepoSampleDetails from 'src/repo/repoHome/RepoSampleDetails';
+import RepoCurationPanel from 'src/repo/repoHome/RepoCurationPanel';
 
 export default class RepoReviewDetails extends Component {
   constructor(props) {
@@ -38,17 +39,27 @@ export default class RepoReviewDetails extends Component {
     switch (elementType) {
       case 'reaction':
         return (
-          <RepoReactionDetails
-            reaction={currentElement.reaction}
-            canComment
-            review_info={this.state.review_info}
-            btnAction={this.state.btnAction}
-            isReview={true}
-            review={this.state.review}
-            onRefresh={() => ReviewActions.displayReviewReaction(
-              queryId ?? currentElement.reaction?.id,
+          <>
+            {currentElement.reaction?.isReviewer && (
+              <RepoCurationPanel
+                key={currentElement.reaction.id}
+                reactionId={currentElement.reaction.id}
+                onFinished={() => ReviewActions.displayReviewReaction(currentElement.reaction.id)}
+              />
             )}
-          />);
+            <RepoReactionDetails
+              reaction={currentElement.reaction}
+              canComment
+              review_info={this.state.review_info}
+              btnAction={this.state.btnAction}
+              isReview={true}
+              review={this.state.review}
+              onRefresh={() => ReviewActions.displayReviewReaction(
+                queryId ?? currentElement.reaction?.id,
+              )}
+            />
+          </>
+        );
       case 'sample':
         return (
           <RepoSampleDetails

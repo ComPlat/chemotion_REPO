@@ -32,50 +32,29 @@ module RepoSearchFacetHelpersMv
     return super unless repo_search_use_mv?
 
     VPublicationSearch.where(element_type: SUPPORTED_ELEMENT_TYPES)
+                      .where.not("element_type = 'Sample' AND #{scheme_only_clause}")
   end
 
-  def apply_filters(scope, filters, structure_sample_ids: nil)
+  # apply_filters is shared with the live path: every filter it chains either
+  # dispatches on the flag below or builds its SQL from search_column.
+  def search_column(name)
     return super unless repo_search_use_mv?
 
-    scope = filter_by_years(scope, filters[:years])
-    scope = filter_by_authors(scope, filters[:authors])
-    scope = filter_by_contributors(scope, filters[:contributors])
-    scope = filter_by_institutions(scope, filters[:institutions])
-    scope = filter_by_ontologies(scope, filters[:ontologies])
-    scope = filter_by_reaction_types(scope, filters[:reaction_types])
-    scope = filter_by_embargoes(scope, filters[:embargoes])
-    scope = filter_by_element_group(scope, filters[:element_types], filters[:scheme_only])
-    scope = filter_by_text(scope, filters[:q])
-    filter_by_structure(scope, structure_sample_ids)
+    name.to_s
   end
 
-  # See the live impl: "Reaction" means full reactions only; scheme-only
-  # reactions are a sibling choice gated by the scheme_only flag, so picking
-  # Reaction without scheme_only must exclude them. The MV's scheme_only
-  # column is COALESCEd to FALSE, so samples (FALSE) are never dropped.
-  def filter_by_element_group(scope, types, scheme_only)
+  # Precomputed by the view (see mv_publication_search_snapshot_v04.sql); only
+  # Sample rows can be true.
+  def molecule_archive_clause
     return super unless repo_search_use_mv?
 
-    mv_filter_by_element_group(scope, types, scheme_only)
+    'molecule_archive = TRUE'
   end
 
-  def mv_filter_by_element_group(scope, types, scheme_only)
-    type_list = Array(types).map(&:to_s).select { |t| SUPPORTED_ELEMENT_TYPES.include?(t) }
-    return mv_element_or_scheme_scope(scope, type_list) if scheme_only == true
-
-    exclude_scheme = scheme_only == false || type_list.include?('Reaction')
-    scope = filter_by_scheme_only(scope, false) if exclude_scheme
-    type_list.any? ? scope.where(element_type: type_list) : scope
-  end
-
-  MV_SCHEME_ONLY_TRUE_CLAUSE = "(element_type = 'Reaction' AND scheme_only = TRUE)"
-
-  def mv_element_or_scheme_scope(scope, type_list)
-    return scope.where(MV_SCHEME_ONLY_TRUE_CLAUSE) if type_list.empty?
-
-    scope.where("element_type IN (?) OR #{MV_SCHEME_ONLY_TRUE_CLAUSE}", type_list)
-  end
-
+  # filter_by_element_group is shared with the live path: it builds its clauses
+  # from search_column, scheme_only_clause and molecule_archive_clause, all
+  # overridden here. The MV's scheme_only column is COALESCEd to FALSE, so
+  # samples (FALSE) are never dropped by the Reaction choice.
   def filter_by_scheme_only(scope, flag)
     return super unless repo_search_use_mv?
     return scope if flag.nil?
@@ -165,6 +144,25 @@ module RepoSearchFacetHelpersMv
     scope.where('ontology_term_ids && ARRAY[?]::text[]', ids)
   end
 
+  # Which labels a publication carries comes from the view (user_label_ids, see
+  # mv_publication_search_snapshot_v04.sql), so an edit after publication shows
+  # at the next refresh. Which labels are public is checked live: only ids that
+  # pass PUBLIC_USER_LABEL_SCOPE right now can match, so a label made private or
+  # deleted drops out at once, and a made-up or private id matches nothing.
+  def filter_by_user_labels(scope, label_ids)
+    return super unless repo_search_use_mv?
+
+    ids = Array(label_ids).map(&:to_i).reject(&:zero?)
+    return scope if ids.empty?
+
+    scope.where(<<~SQL.squish, ids)
+      user_label_ids && ARRAY(
+        SELECT ul.id FROM user_labels ul
+        WHERE #{PUBLIC_USER_LABEL_SCOPE} AND ul.id IN (?)
+      )
+    SQL
+  end
+
   def filter_by_structure(scope, sample_ids)
     return super unless repo_search_use_mv?
     return scope if sample_ids.nil?
@@ -206,7 +204,7 @@ module RepoSearchFacetHelpersMv
       scheme_cnt = scope.where(element_type: 'Reaction', scheme_only: true).count
       rows['Reaction'] = [rows['Reaction'] - scheme_cnt, 0].max
     end
-    rows.map { |t, c| { value: t, count: c } }
+    with_molecule_archive_count(rows, scope).map { |t, c| { value: t, count: c } }
   end
 
   def facet_contributors(scope)
@@ -243,7 +241,9 @@ module RepoSearchFacetHelpersMv
   end
 
   def mv_facet_author_rows(scope, limit)
-    sub_sql = scope.select(:author_ids).to_sql
+    sub_sql = facet_scope_sql(scope.select(:author_ids))
+    return [] if sub_sql.nil?
+
     sql = <<~SQL.squish
       SELECT uid, COUNT(*) AS cnt
       FROM (
@@ -273,7 +273,9 @@ module RepoSearchFacetHelpersMv
   def facet_ontologies(scope, limit: 50)
     return super unless repo_search_use_mv?
 
-    sub_sql = scope.select(:ontology_term_ids, :ontology_term_labels).to_sql
+    sub_sql = facet_scope_sql(scope.select(:ontology_term_ids, :ontology_term_labels))
+    return [] if sub_sql.nil?
+
     sql = <<~SQL.squish
       SELECT term_id, MIN(label) AS label, COUNT(*) AS cnt
       FROM (
@@ -295,7 +297,9 @@ module RepoSearchFacetHelpersMv
   def facet_institutions(scope, limit: 50)
     return super unless repo_search_use_mv?
 
-    sub_sql = scope.select(:institution_names).to_sql
+    sub_sql = facet_scope_sql(scope.select(:institution_names))
+    return [] if sub_sql.nil?
+
     sql = <<~SQL.squish
       SELECT name AS institution, COUNT(*) AS cnt
       FROM (
@@ -321,6 +325,26 @@ module RepoSearchFacetHelpersMv
                 .limit(limit.to_i)
                 .count
     rows.map { |label, count| { value: label, count: count } }
+  end
+
+  def facet_user_labels(scope, limit: 50)
+    return super unless repo_search_use_mv?
+
+    sub_sql = facet_scope_sql(scope.unscope(:order).select(:publication_id, :user_label_ids))
+    return [] if sub_sql.nil?
+
+    # Membership from the view, public-only rule live (see filter_by_user_labels).
+    sql = <<~SQL.squish
+      SELECT ul.id AS value, ul.title AS label, ul.color AS color, COUNT(DISTINCT u.publication_id) AS cnt
+      FROM (SELECT publication_id, UNNEST(user_label_ids) AS label_id FROM (#{sub_sql}) sub) u
+      INNER JOIN user_labels ul
+        ON ul.id = u.label_id
+       AND #{PUBLIC_USER_LABEL_SCOPE}
+      GROUP BY ul.id, ul.title, ul.color
+      ORDER BY cnt DESC, ul.title ASC
+      LIMIT #{limit.to_i}
+    SQL
+    user_label_facet_rows(sql)
   end
 
   # ------------------------------------------------------------------
@@ -367,6 +391,20 @@ module RepoSearchFacetHelpersMv
     rows = mv_rows_by_publication_id(publications)
     publications.each_with_object({}) do |pub, h|
       h[pub.id] = rows[pub.id]&.ana_count.to_i
+    end
+  end
+
+  # The compound details come with the row (see mv_publication_search_snapshot_v04.sql),
+  # so the cache table is not read per request.
+  def archive_by_publication_id(publications)
+    return super unless repo_search_use_mv?
+    return {} if publications.blank?
+
+    rows = mv_rows_by_publication_id(publications)
+    publications.each_with_object({}) do |pub, h|
+      row = rows[pub.id]
+      entry = row && archive_entry(row.compound_provided_by, row.compound_group)
+      h[pub.id] = entry if entry
     end
   end
 

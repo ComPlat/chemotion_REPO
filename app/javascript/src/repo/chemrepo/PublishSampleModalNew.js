@@ -205,8 +205,10 @@ export default function PublishSampleModalNew({
   }, []);
 
   const loadReferences = useCallback(() => {
-    LiteraturesFetcher.fetchElementReferences(sample).then((lits) => {
+    LiteraturesFetcher.fetchElementReferences(sample).then((fetched) => {
       if (!isMounted.current) return;
+      // the fetcher swallows request errors and can resolve undefined
+      const lits = fetched || new Immutable.Map();
       const ids = groupByCitation(lits);
       setLiteratures(lits);
       setSortedIds(ids);
@@ -228,7 +230,7 @@ export default function PublishSampleModalNew({
   const loadMyCollaborations = useCallback(() => {
     CollaboratorFetcher.fetchMyCollaborations().then((result) => {
       if (!isMounted.current) return;
-      const collabs = result.authors || [];
+      const collabs = result?.authors || [];
       const groupLeads = collabs.filter((c) => c.is_group_lead);
       setCollaborations(collabs);
       setSelectedReviewers(
@@ -296,7 +298,7 @@ export default function PublishSampleModalNew({
 
   const handleVersionComment = useCallback((value) => {
     setSample((prev) => {
-      const s = { ...prev };
+      const s = cloneElement(prev);
       s.versionComment = value;
       return s;
     });

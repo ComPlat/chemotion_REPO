@@ -73,17 +73,12 @@ module Reactable
                      end
       else
         amount = sample.amount_mmol(:real) if is_a? ReactionsProductSample
-        ref_amount =  if condition
-                        ref_record.sample.amount_mmol(:target) *
-                          (self[:coefficient] || 1.0) / (ref_record[:coefficient] || 1.0)
-                      else
-                        ref_record.sample.amount_mmol(:real) *
-                          (self[:coefficient] || 1.0) / (ref_record[:coefficient] || 1.0)
-                      end
+        ref_amount = material_amount_mmol(ref_record.sample, condition ? :target : :real) *
+                     (self[:coefficient] || 1.0) / (ref_record[:coefficient] || 1.0)
       end
     else
       amount = target_amount_condition && !real_amount_condition ? sample.amount_mmol('target', gas_type) : sample.amount_mmol(:real, gas_type)
-      ref_amount = condition ? ref_record.sample.amount_mmol : ref_record.sample.amount_mmol(:real)
+      ref_amount = material_amount_mmol(ref_record.sample, condition ? :target : :real)
     end
     if gas_type == 'gas'
       return nil if gas_phase_data.nil? || gas_phase_data['ppm'].nil? || gas_phase_data['temperature'].nil?
@@ -105,6 +100,14 @@ module Reactable
       # Persist equivalent using update! so model validations run
       update!(equivalent: equivalent_value)
     end
+  end
+
+  # Moles of a reaction material. A mixture's moles come from its reference component's
+  # relative molecular weight, not from its placeholder molecule's molecular weight, so that
+  # the persisted equivalent matches what the scheme shows before saving.
+  def material_amount_mmol(material_sample, type)
+    mixture_mmol = material_sample.mixture_amount_mmol(type) if material_sample.mixture?
+    mixture_mmol || material_sample.amount_mmol(type)
   end
 
   def detect_amount_type

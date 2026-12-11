@@ -23,6 +23,10 @@ module Chemotion
         unless %r{doi/metadata|ui_state|collection}.match?(request.url)
           klass = API::ELEMENT_CLASS[params[:element_type]]
           element = klass.find_by(id: params[:element_id])
+          # deleted (paranoia) or otherwise unresolvable ids used to raise
+          # NoMethodError on nil below, surfacing as a 500
+          error!('404 Element not found', 404) if element.nil?
+
           @element_policy = ElementPolicy.new(current_user, element)
 
           #################################

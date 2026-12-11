@@ -4,6 +4,8 @@
 module Chemotion
   # API: GateAPI to exchange data between two ELN servers
   class GateAPI < Grape::API
+    helpers GateHelpers
+
     class UriHTTPType
       def self.parse(value)
         URI.parse value
@@ -32,7 +34,14 @@ module Chemotion
         rescue JWT::VerificationError, JWT::DecodeError, JWT::ExpiredSignature => e
           error!("#{e}", 401)
         end
-        error!('host vs origin mismatch', 401) unless request.headers['Origin'].start_with?(@auth_token[:origin])
+        # Both sides can legitimately be absent - a caller that sends no Origin
+        # header, or a token minted without an origin claim - so check before
+        # comparing. Fail closed: a missing header must not pass the check.
+        origin = request.headers['Origin']
+        expected_origin = @auth_token[:origin]
+        if origin.blank? || expected_origin.blank? || !origin.start_with?(expected_origin)
+          error!('host vs origin mismatch', 401)
+        end
         status 200
         { expire_at: Time.at(@auth_token[:exp]) }
       end
@@ -83,7 +92,15 @@ module Chemotion
             error!(resp_body, 404)
           end
           @url = @jwt.fqdn # fqdn should actually be eq to an orgin (proto/host/port)
-          @req_headers = { 'Authorization' => "Bearer #{@jwt.token}", 'Origin' => request.headers['Referer'] }
+          # Referer carries the full URL the push was triggered from, which the
+          # receiver matches with start_with? against our origin. Browsers may
+          # omit it (referrer policy, privacy extensions); Net::HTTP then drops
+          # a nil-valued header entirely and the receiver sees no Origin at all,
+          # so fall back to this server's own origin.
+          @req_headers = {
+            'Authorization' => "Bearer #{@jwt.token}",
+            'Origin' => request.headers['Referer'].presence || request.base_url,
+          }
           @move_queue = "move_to_collection_#{@collection.id}"
           # TODO: use persistent connection
           connection = Faraday.new(url: @url) do |faraday|
@@ -122,22 +139,7 @@ module Chemotion
         end
 
         before do
-          http_token = (request.headers['Authorization'].split(' ').last if request.headers['Authorization'].present?) # rubocop: disable Style/RedundantArgument
-          error!('Unauthorized', 401) unless http_token
-          secret = Rails.application.secrets.secret_key_base
-          begin
-            @auth_token = ActiveSupport::HashWithIndifferentAccess.new(
-              JWT.decode(http_token, secret)[0],
-            )
-          rescue JWT::VerificationError, JWT::DecodeError, JWT::ExpiredSignature => e
-            error!("#{e}", 401)
-          end
-          @user = Person.find_by(email: @auth_token[:iss])
-          error!('Unauthorized', 401) unless @user
-          @collection = Collection.find_by(
-            id: @auth_token[:collection], user_id: @user.id, is_shared: false,
-          )
-          error!('Unauthorized access to collection', 401) unless @collection
+          @user, @collection, @origin = prepare_for_receiving(request)
         end
 
         post do
@@ -159,6 +161,91 @@ module Chemotion
             new_attachments << att
           end
           status(200)
+        end
+      end
+
+      desc <<~DESC
+        receive a zipped collection from a remote eln in a single request and import it into
+        the collection named by the JWT. (authentication through JWT)
+      DESC
+      namespace :receiving_zip do
+        params do
+          requires :data, type: File
+        end
+
+        before do
+          @user, @collection, @origin = prepare_for_receiving(request)
+        end
+
+        post do
+          tempfile = params[:data]&.fetch('tempfile', nil)
+          att = Attachment.new(
+            filename: params[:data][:filename],
+            key: File.basename(tempfile.path),
+            file_path: tempfile,
+            created_by: @user.id,
+            created_for: @user.id,
+            content_type: 'application/zip',
+          )
+          begin
+            att.save!
+          ensure
+            tempfile.close
+            tempfile.unlink
+          end
+
+          enqueue_gate_import(att)
+          status 200
+          { message: "Job ID: #{att&.id}" }
+        end
+      end
+
+      desc <<~DESC
+        receive one chunk of a zipped collection from a remote eln. Chunks are appended to a
+        single temp file, which /gate/received then imports. (authentication through JWT)
+      DESC
+      namespace :receiving_chunk do
+        before do
+          @user, @collection, @origin = prepare_for_receiving(request)
+        end
+
+        post do
+          save_chunk(@user.id, @collection.id, params)
+          status(200)
+        rescue StandardError => e
+          log_exception('receiving_chunk', e, @user.id)
+          raise e
+        end
+      end
+
+      desc <<~DESC
+        finalise a chunked transfer: assemble the chunks uploaded to /gate/receiving_chunk
+        and import them into the collection named by the JWT. (authentication through JWT)
+      DESC
+      namespace :received do
+        before do
+          @user, @collection, @origin = prepare_for_receiving(request)
+        end
+
+        post do
+          filepath = save_chunk(@user.id, @collection.id, params)
+          att = Attachment.new(
+            filename: File.basename(filepath),
+            key: File.basename(filepath),
+            file_path: filepath,
+            created_by: @user.id,
+            created_for: @user.id,
+            content_type: 'application/zip',
+          )
+          begin
+            att.save!
+          ensure
+            FileUtils.rm_f(filepath)
+          end
+
+          enqueue_gate_import(att)
+          status 200
+          { message: "Job ID: #{att&.id}" }
         end
       end
 
@@ -191,8 +278,8 @@ module Chemotion
         end
 
         after_validation do
-          error!('Unauthorized', 401) unless (@collec = Collection.find_by(
-            user_id: current_user.id, is_locked: true, label: 'chemotion-repository.net',
+          error!('401 Unauthorized - no ELN Gate collection', 401) unless (@collec = Collection.find_by(
+            user_id: current_user.id, is_locked: true, label: 'ELN Gate',
           ))
         end
 
@@ -240,6 +327,37 @@ module Chemotion
           # TODO: add a boolean on collection to allow AuthenticationKey
           # or use sync_collections_users ??
           { jwt: token }
+        end
+      end
+
+      namespace :register_eln do
+        params do
+          requires :origin, type: UriHTTPType, desc: 'remote eln adress'
+        end
+
+        after_validation do
+          error!('401 Unauthorized - no ELN Gate collection', 401) unless (@collec = Collection.find_by(
+            user_id: current_user.id, is_locked: true, label: 'ELN Gate',
+          ))
+        end
+
+        post do
+          origin = URI.join(params[:origin], '/').to_s
+          payload = {
+            collection: @collec.id,
+            iss: current_user.email,
+            exp: 28.days.from_now.to_i,
+            origin: origin,
+          }
+          secret = Rails.application.secrets.secret_key_base
+          token = JWT.encode payload, secret
+          AuthenticationKey.create!(
+            user_id: current_user.id,
+            fqdn: origin,
+            role: 'gate in',
+            token: token,
+          )
+          redirect(URI.join(origin, "/api/v1/gate/register_repo?token=#{token}").to_s)
         end
       end
     end

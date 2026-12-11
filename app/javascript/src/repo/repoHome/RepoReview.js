@@ -3,12 +3,11 @@ import {
   Table,
   Col,
   Row,
-  Pagination,
   Form,
-  InputGroup,
   Button,
   Tooltip,
   OverlayTrigger,
+  Card,
 } from 'react-bootstrap';
 
 import { RepoReviewModal, RepoCommentModal } from 'repo-review-ui';
@@ -26,6 +25,8 @@ import SVGView from 'src/repo/chemrepo/SVGViewPan';
 import { SchemeWord, ChecklistPanel } from 'src/repo/repoHome/RepoCommon';
 import { ShowUserLabels, SearchUserLabels, UserLabel } from 'src/components/UserLabels';
 import EmbargoBundleModal from 'src/repo/chemrepo/common/EmbargoBundleModal';
+import SplitPaneResizer, { DEFAULT_LIST_WIDTH } from 'src/repo/chemrepo/common/SplitPaneResizer';
+import RepoPaginationFooter from 'src/repo/chemrepo/common/RepoPaginationFooter';
 
 const ctrlStyle = (type) => {
   const styles = {
@@ -132,7 +133,9 @@ export default class RepoReview extends Component {
       orgInfo: '',
       showEmbargoModal: false,
       selectedElement: null,
+      listWidth: DEFAULT_LIST_WIDTH,
     };
+    this.resizer = new SplitPaneResizer(this);
     this.onChange = this.onChange.bind(this);
     this.handleElementSelection = this.handleElementSelection.bind(this);
     this.handleSelectType = this.handleSelectType.bind(this);
@@ -152,11 +155,21 @@ export default class RepoReview extends Component {
   componentDidMount() {
     ReviewStore.listen(this.onChange);
     ReviewActions.getElements.defer();
-    EmbargoActions.getEmbargoBundle(); // ReviewStore also handles the bundle list
+    EmbargoActions.getEmbargoBundle(); // added to ReviewStore
+    // Same handshake RepoPubl and RepoCollection use: the page is a
+    // fixed-height column whose list scrolls on its own, so the outer content
+    // area must give up its scrollbar. Set for the whole visit, detail open or
+    // not: otherwise the list-only view grows past the viewport and the
+    // pagination strip below it scrolls out of sight.
+    const mainContentArea = document.querySelector('.home-content-with-fixed-header');
+    if (mainContentArea) mainContentArea.classList.add('has-split-view');
   }
 
   componentWillUnmount() {
     ReviewStore.unlisten(this.onChange);
+    this.resizer.stop();
+    const mainContentArea = document.querySelector('.home-content-with-fixed-header');
+    if (mainContentArea) mainContentArea.classList.remove('has-split-view');
   }
 
   onChange(state) {
@@ -197,27 +210,26 @@ export default class RepoReview extends Component {
   }
 
 
-  onPerPageChange(e) {
-    this.setState({ perPage: e.target.value });
-  }
-
-  commitPerPage() {
-    const {
-      page, perPage, selectType, selectState, selectLabel, searchType, searchValue
-    } = this.state;
-    ReviewActions.getElements(selectType, selectState, selectLabel, searchType, searchValue, page, perPage);
-  }
-
-  onPaginationSelect(eventKey) {
+  handlePageChange(newPage) {
     const {
       pages, perPage, selectType, selectState, selectLabel, searchType, searchValue
     } = this.state;
-    if (eventKey > 0 && eventKey <= pages) {
+    if (newPage >= 1 && newPage <= pages) {
       ReviewActions.getElements(
         selectType, selectState, selectLabel, searchType, searchValue,
-        eventKey, perPage
+        newPage, perPage
       );
     }
+  }
+
+  handlePerPageChange(newPerPage) {
+    const {
+      selectType, selectState, selectLabel, searchType, searchValue
+    } = this.state;
+    ReviewActions.getElements(
+      selectType, selectState, selectLabel, searchType, searchValue,
+      1, newPerPage
+    );
   }
 
   onEmbargoBtnClick(e, element) {
@@ -236,64 +248,19 @@ export default class RepoReview extends Component {
     this.onEmbargoClose();
   }
 
-  perPageInput() {
-    const { perPage } = this.state;
+  renderPaginationFooter() {
+    const { page, perPage, pages } = this.state;
     return (
-      <Form
-        className="list-show-count"
-        onSubmit={(e) => { e.preventDefault(); this.commitPerPage(); }}
-      >
-        <Form.Group>
-          <InputGroup>
-            <InputGroup.Text>Show</InputGroup.Text>
-            <Form.Control
-              type="text"
-              style={{ textAlign: 'center' }}
-              onChange={e => this.onPerPageChange(e)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  this.commitPerPage();
-                }
-              }}
-              value={perPage || 0}
-            />
-          </InputGroup>
-        </Form.Group>
-      </Form>
+      <RepoPaginationFooter
+        idPrefix="repo-review"
+        className="list-container-bottom"
+        page={page}
+        totalPages={Math.max(1, pages || 1)}
+        perPage={perPage}
+        onPageChange={(next) => this.handlePageChange(next)}
+        onPerPageChange={(next) => this.handlePerPageChange(next)}
+      />
     );
-  }
-
-  pagination() {
-    const { page, pages } = this.state;
-    const items = [];
-    const minPage = Math.max(page - 2, 1);
-    const maxPage = Math.min(minPage + 4, pages);
-    items.push(<Pagination.First key="first-page" onClick={() => this.onPaginationSelect(1)} />);
-    if (page > 1) {
-      items.push(<Pagination.Prev key="previous-page" onClick={() => this.onPaginationSelect(page - 1)} />);
-    }
-    for (let tpage = minPage; tpage <= maxPage; tpage += 1) {
-      items.push((
-        <Pagination.Item
-          key={`${tpage}-page`}
-          active={tpage === page}
-          onClick={() => this.onPaginationSelect(tpage)}
-        >
-          {tpage}
-        </Pagination.Item>
-      ));
-    }
-
-    if (pages > maxPage) {
-      items.push(<Pagination.Ellipsis key="ellipsis-page" />);
-    }
-    if (page !== pages) {
-      items.push(<Pagination.Next key="next-page" onClick={() => this.onPaginationSelect(page + 1)} />);
-    }
-    items.push(<Pagination.Last key="last-page" onClick={() => this.onPaginationSelect(pages)} />);
-
-    return <div className="list-pagination"><Pagination>{items}</Pagination></div>;
   }
 
   handleSelectType(selected) {
@@ -417,6 +384,7 @@ export default class RepoReview extends Component {
             searchable
             options={listTypeOptions}
             placeholder="Select..."
+            aria-label="Search value"
             valueKey="value"
             labelKey="label"
             onChange={this.handleSelectAdvValue}
@@ -450,6 +418,7 @@ export default class RepoReview extends Component {
         searchable={false}
         options={this.listOptions}
         placeholder="Select search field"
+        aria-label="Search field"
         clearable={false}
         valueKey="value"
         labelKey="label"
@@ -470,6 +439,7 @@ export default class RepoReview extends Component {
               searchable={false}
               options={optSearchType}
               placeholder="Type"
+              aria-label="Element type"
               clearable={false}
               valueKey="value"
               labelKey="label"
@@ -484,6 +454,7 @@ export default class RepoReview extends Component {
               searchable={false}
               options={optSearchState}
               placeholder="State"
+              aria-label="Review state"
               clearable={false}
               valueKey="value"
               labelKey="label"
@@ -501,11 +472,7 @@ export default class RepoReview extends Component {
       </div>
     );
 
-    return (
-      <div className="p-2 mb-2 w-100">
-        {searchTbl}
-      </div>
-    );
+    return searchTbl;
   }
 
   renderReviewModal() {
@@ -565,7 +532,7 @@ export default class RepoReview extends Component {
 
   render() {
     const {
-      elements, currentElement, bundles, showEmbargoModal, selectedElement,
+      elements, currentElement, bundles, showEmbargoModal, selectedElement, totalElements,
     } = this.state;
     const { currentUser } = UserStore.getState();
     const embargoBtn = (element) => {
@@ -579,32 +546,58 @@ export default class RepoReview extends Component {
       return null;
     };
     const listClass = 'review-list-search';
+    // The page is always a fixed-height column: the search bar stays pinned on
+    // top and the body below it flex-fills what's left, so the list scrolls
+    // internally and its pagination strip stays on screen. With a detail open
+    // that body additionally splits into two independently scrolling panes.
+    const splitView = !!currentElement;
+    // X-Total spans every page. Fall back to what is loaded so the header never
+    // reads 0 while rows are on screen (a response without the header, or the
+    // first render before the fetch resolves).
+    const count = totalElements ?? (elements || []).length;
     return (
-      <div style={{ width: '100%', maxWidth: '2000px', margin: '0 auto' }}>
-        <Row style={{ width: '100%' }}>
+      <div
+        className={`repo-review-container${splitView ? ' repo-review-container-split' : ''}`}
+        style={{ width: '100%', maxWidth: '2000px', margin: '0 auto' }}
+      >
+        <Row className="repo-review-header" style={{ width: '100%' }}>
           <Col md={12} sm={12}>
-            {this.renderSearchBar()}
+            <Card className="border-0 mb-2">
+              <Card.Body className="p-2">{this.renderSearchBar()}</Card.Body>
+            </Card>
           </Col>
-          <Col md={currentElement ? 4 : 12}>
-            <div>
-              <div className={listClass} style={{ backgroundColor: '#f5f5f5' }}>
-                <Table striped bordered hover className="review-entries">
-                  <tbody>
-                    {((typeof elements !== 'undefined' && elements) || []).map(
-                      r => renderElement(r, currentElement, embargoBtn(r))
-                    )}
-                  </tbody>
-                </Table>
-              </div>
-              <div className="list-container-bottom">
-                <Row>
-                  <Col sm={8}>{this.pagination()}</Col>
-                  <Col sm={4}>{this.perPageInput()}</Col>
-                </Row>
-              </div>
+        </Row>
+        <Row className="repo-review-body" style={{ width: '100%' }}>
+          <Col
+            className="repo-review-list-col"
+            md={splitView ? 4 : 12}
+            ref={this.resizer.listRef}
+            style={this.resizer.listStyle(splitView)}
+          >
+            {/* Result count above the list, as on the publication search page.
+                It stays put while the list below it scrolls. */}
+            <div className="review-list-header">
+              <h4 className="review-list-count">
+                {`${count} result${count === 1 ? '' : 's'}`}
+              </h4>
             </div>
+            {/* The list scrolls on its own, so it takes focus for keyboard scrolling. */}
+            {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+            <div className={listClass} tabIndex={0} role="region" aria-label="Submissions">
+              <Table className="review-entries">
+                <tbody>
+                  {((typeof elements !== 'undefined' && elements) || []).map(
+                    r => renderElement(r, currentElement, embargoBtn(r))
+                  )}
+                </tbody>
+              </Table>
+            </div>
+            {this.renderPaginationFooter()}
           </Col>
-          <Col className="review-element" md={currentElement ? 8 : 0}>
+          {splitView && (
+            <div {...this.resizer.handleProps('repo-review-resizer')} />
+          )}
+          <Col className="review-element" md={splitView ? 8 : 0}>
             <RepoReviewDetails />
             <EmbargoBundleModal
               show={showEmbargoModal}

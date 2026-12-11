@@ -43,7 +43,7 @@ class ExportCollectionsJob < ApplicationJob
       export.prepare_data
       export.to_file
     rescue StandardError => e
-      Delayed::Worker.logger.error e
+      log_failure(e)
       Message.create_msg_notification(
         channel_subject: Channel::COLLECTION_ZIP_FAIL,
         message_from: @user_id,
@@ -53,5 +53,15 @@ class ExportCollectionsJob < ApplicationJob
       File.delete(fp) if File.exist?(fp)
       @success = false
     end
+  end
+
+  private
+
+  # Delayed::Worker.logger only writes to log/delayed_job.log, which is invisible
+  # when the worker is followed through its stdout.
+  def log_failure(error)
+    Rails.logger.error ["ExportCollectionsJob failed, collections: #{@collection_ids}",
+                        "#{error.class}: #{error.message}",
+                        *error.backtrace].join($INPUT_RECORD_SEPARATOR)
   end
 end

@@ -38,7 +38,7 @@ module Entities
 
     ## Chemotion Repository specific fields
     expose :affiliations, :current_affiliations
-    expose :is_article_editor, :is_howto_editor, :is_reviewer
+    expose :is_article_editor, :is_howto_editor, :is_reviewer, :is_repo_admin
     expose :orcid
 
 

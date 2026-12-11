@@ -4,11 +4,14 @@ import PropTypes from 'prop-types';
 import { Accordion, Col, Modal, Nav, Row } from 'react-bootstrap';
 import { MolViewer } from 'react-molviewer';
 import UIStore from 'src/stores/alt/stores/UIStore';
+// PublicStore holds the moleculeViewer flag for anonymous Repository visitors
+// (UIStore is only populated for authenticated ELN users).
+import PublicStore from 'src/repo/stores/PublicStore';
 import LoadingActions from 'src/stores/alt/actions/LoadingActions';
 import MolViewerSet from 'src/components/viewer/MolViewerSet';
 
 function MolViewerListModal(props) {
-  const config = UIStore.getState().moleculeViewer;
+  const config = UIStore.getState().moleculeViewer || PublicStore.getState().moleculeViewer;
   if (!config?.featureEnabled) return <span />;
 
   const {

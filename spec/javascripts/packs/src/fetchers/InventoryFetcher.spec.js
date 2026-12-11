@@ -19,7 +19,7 @@ describe('InventoryFetcher methods', () => {
   describe('updateInventoryLabel', () => {
     const params = {
       prefix: 'BCN',
-      name: 'Bräse North Camp',
+      name: 'Example North Camp',
       counter: 1,
       collection_ids: [10]
     };
@@ -38,7 +38,7 @@ describe('InventoryFetcher methods', () => {
         inventory: {
           id: 3,
           prefix: 'BCN',
-          name: 'Bräse North Camp',
+          name: 'Example North Camp',
           counter: 1,
         }
       },
@@ -80,7 +80,7 @@ describe('InventoryFetcher methods', () => {
         inventory: {
           id: 3,
           prefix: 'BCN',
-          name: 'Bräse North Camp',
+          name: 'Example North Camp',
           counter: 1,
         }
       },

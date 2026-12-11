@@ -66,7 +66,7 @@ class UserActions {
     fetch('/users/sign_out', {
       method: 'delete',
       credentials: 'same-origin',
-      data: { authenticity_token: DocumentHelper.getMetaContent('csrf-token') }
+      headers: { 'X-CSRF-Token': DocumentHelper.getMetaContent('csrf-token') }
     })
       .then(response => {
         if (response.status == 204) {

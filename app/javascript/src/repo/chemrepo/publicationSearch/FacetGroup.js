@@ -4,6 +4,14 @@ import { Badge, Form } from 'react-bootstrap';
 
 const optionId = (groupKey, value) => `repo-search-${groupKey}-${value}`;
 
+// Every option a user has ticked, by group and value. A facet list holds only
+// its top values (50 authors), so one picked from the search box is in
+// neither the list nor the results once that search is cleared, and its chip
+// would show the bare id. Kept outside the component because the panel
+// unmounts whenever a publication detail opens.
+const pickedOptions = new Map();
+const pickedKey = (groupKey, value) => `${groupKey}:${value}`;
+
 const FacetGroup = ({
   title,
   groupKey,
@@ -13,13 +21,17 @@ const FacetGroup = ({
   initialVisible,
   fetchSuggestions,
   searchPlaceholder,
+  renderOptionLabel,
+  defaultExpanded,
 }) => {
   const [showAll, setShowAll] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [searchResults, setSearchResults] = useState(null);
   // Collapsed by default so the panel gives a broad overview; a group that
-  // already carries an active selection starts expanded so it stays visible.
-  const [collapsed, setCollapsed] = useState(selected.length === 0);
+  // already carries an active selection, or asks for it, starts expanded.
+  const [collapsed, setCollapsed] = useState(
+    !defaultExpanded && selected.length === 0,
+  );
 
   // When the user types in the per-facet search box, swap the displayed
   // options for live autocomplete results from the backend. The backend
@@ -51,28 +63,55 @@ const FacetGroup = ({
 
   const selectedSet = new Set(selected);
   const isSearching = searchResults !== null;
+  const optionsByValue = new Map(options.map((o) => [o.value, o]));
+
+  // Resolve a selected value back to its full option so a chip can be drawn
+  // exactly like its checkbox row (custom renderers need the whole option,
+  // not just its text). Current options first, then search results, then
+  // the option as it was when ticked.
+  const optionFor = (val) => {
+    const fromOptions = optionsByValue.get(val);
+    if (fromOptions && fromOptions.label != null) return fromOptions;
+    const fromSearch = (searchResults || []).find((o) => o.value === val);
+    if (fromSearch && fromSearch.label != null) return fromSearch;
+    const picked = pickedOptions.get(pickedKey(groupKey, val));
+    if (picked) return picked;
+    return fromOptions || fromSearch || { value: val, label: String(val) };
+  };
+
+  const toggle = (opt) => {
+    if (!selectedSet.has(opt.value)) {
+      pickedOptions.set(pickedKey(groupKey, opt.value), opt);
+    }
+    onToggle(groupKey, opt.value);
+  };
+
   // Always make sure already-selected values stay visible even when they
   // fall off the top-N list or out of the search results.
-  const optionsByValue = new Map(options.map((o) => [o.value, o]));
   const baseList = isSearching ? searchResults : options;
   const merged = [...baseList];
   if (isSearching) {
     selected.forEach((val) => {
       if (merged.some((o) => o.value === val)) return;
-      merged.unshift(optionsByValue.get(val) || { value: val, label: String(val) });
+      merged.unshift(optionFor(val));
     });
   }
   const visible = (isSearching || showAll) ? merged : merged.slice(0, initialVisible);
 
-  // For the chip label we look at the same sources used for the
-  // checkbox list — current options first, then search results.
   const labelFor = (val) => {
-    const fromOptions = optionsByValue.get(val);
-    if (fromOptions && fromOptions.label != null) return fromOptions.label;
-    const fromSearch = (searchResults || []).find((o) => o.value === val);
-    if (fromSearch && fromSearch.label != null) return fromSearch.label;
-    return String(val);
+    const opt = optionFor(val);
+    return opt.label != null ? opt.label : String(val);
   };
+
+  // A custom renderer supplies its own colour, so the chip drops the default
+  // pill background and just frames the rendered content.
+  const chipClass = renderOptionLabel
+    ? 'repo-search-facet-chip repo-search-facet-chip-custom'
+    : 'repo-search-facet-chip';
+
+  const contentFor = (opt) => (
+    renderOptionLabel ? renderOptionLabel(opt) : (opt.label || String(opt.value))
+  );
 
   return (
     <div className="repo-search-facet-group">
@@ -92,8 +131,8 @@ const FacetGroup = ({
         {selected.map((val) => {
           const label = labelFor(val);
           return (
-            <span key={val} className="repo-search-facet-chip">
-              <span className="repo-search-facet-chip-label">{label}</span>
+            <span key={val} className={chipClass}>
+              <span className="repo-search-facet-chip-label">{contentFor(optionFor(val))}</span>
               <button
                 type="button"
                 className="repo-search-facet-chip-remove"
@@ -132,10 +171,10 @@ const FacetGroup = ({
                 type="checkbox"
                 id={id}
                 checked={checked}
-                onChange={() => onToggle(groupKey, opt.value)}
+                onChange={() => toggle(opt)}
                 label={(
                   <span>
-                    {opt.label || String(opt.value)}
+                    {contentFor(opt)}
                     {typeof opt.count === 'number' && (
                       <>
                         {' '}
@@ -182,12 +221,18 @@ FacetGroup.propTypes = {
   initialVisible: PropTypes.number,
   fetchSuggestions: PropTypes.func,
   searchPlaceholder: PropTypes.string,
+  // Draws one option (checkbox row and chip alike). Defaults to plain text.
+  renderOptionLabel: PropTypes.func,
+  // Start expanded even with nothing selected.
+  defaultExpanded: PropTypes.bool,
 };
 
 FacetGroup.defaultProps = {
   initialVisible: 8,
   fetchSuggestions: null,
   searchPlaceholder: '',
+  renderOptionLabel: null,
+  defaultExpanded: false,
 };
 
 export default FacetGroup;

@@ -60,6 +60,7 @@ class PublicStore {
       handleSetSearchParams: PublicActions.setSearchParams,
       // Use in REPO
       handleFetchOlsChmo: PublicActions.fetchOlsChmo,
+      handleSelectSampleVersion: PublicActions.selectSampleVersion,
     });
   }
 
@@ -92,7 +93,7 @@ class PublicStore {
   handleGetMolecules(results) {
     if (!results || !results.molecules) return;
     const {
-      molecules, page, pages, perPage, totalElements, listType, archiveFacets,
+      molecules, page, pages, perPage, totalElements, listType,
     } = results;
     this.setState({
       molecules,
@@ -101,7 +102,6 @@ class PublicStore {
       perPage,
       totalElements,
       listType,
-      archiveFacets,
       guestPage: 'publications',
     });
   }
@@ -209,13 +209,6 @@ class PublicStore {
   }
 
   handleDisplayMolecule(moleculeList) {
-    let cb = () => PublicActions.getMolecules({ listType: moleculeList.listType });
-
-    if (this.molecules.length > 0) {
-      cb = () => {};
-      this.setState({ molecules: this.molecules });
-    }
-
     // initially, show only the last versions
     moleculeList.moleculeData.published_samples.forEach((sample) => {
       if (moleculeList.anchor === 'undefined') {
@@ -225,7 +218,7 @@ class PublicStore {
         )
       } else {
         // show the version given by the anchor
-        sample.show = sample.doi.endsWith(moleculeList.anchor)
+        sample.show = (sample.doi || '').endsWith(moleculeList.anchor)
       }
     });
 
@@ -235,7 +228,7 @@ class PublicStore {
       queryId: moleculeList.id,
       currentElement: moleculeList.moleculeData,
       listType: moleculeList.listType
-    }, cb());
+    });
     const suf = (moleculeList.anchor && moleculeList.anchor !== 'undefined') ? `#${moleculeList.anchor}` : '';
     Aviator.navigate(`/publications/molecules/${moleculeList.id}${suf}`, { silent: true });
   }
@@ -243,26 +236,14 @@ class PublicStore {
   handleDisplayReaction(reactionList) {
       const listType = reactionList.reactionData.publication.taggable_data.scheme_only ?
         RepoNavListTypes.SCHEME : RepoNavListTypes.REACTION;
-      let cb = () => PublicActions.getReactions();
-      if (this.reactions.length > 0) {
-        this.reactions.forEach((reaction) => {
-          if (reaction.id == reactionList.id) {
-            reaction.show = true
-          } else if (reactionList.reactionData?.versions?.some(version => version.id === reaction.id)) {
-            reaction.show = false
-          }
-        })
 
-        cb = () => {};
-        this.setState({ reactions: this.reactions });
-      }
       this.setState({
         guestPage: 'publications',
         elementType: 'reaction',
         queryId: reactionList.id,
         currentElement: reactionList.reactionData,
         listType
-      }, cb());
+      });
       Aviator.navigate(`/publications/reactions/${reactionList.id}`, { silent: true });
     }
 

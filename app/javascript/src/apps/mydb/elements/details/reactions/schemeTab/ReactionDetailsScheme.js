@@ -1944,11 +1944,10 @@ export default class ReactionDetailsScheme extends React.Component {
     const prefix = 'm';
 
     if (!isDisabled) {
-      // Pass undefined explicitly when null/empty to avoid default value of 0
-      // The component will show empty instead of "n.d." when value is undefined
-      const volumeValue = (reaction.volume != null && reaction.volume !== '')
-        ? reaction.volume
-        : undefined;
+      // NumeralInputWithUnitsCompo only accepts a real number - a string (as a
+      // decimal column used to arrive from the API) or null renders as "n.d.".
+      const parsedVolume = Number.parseFloat(reaction.volume);
+      const volumeValue = Number.isFinite(parsedVolume) ? parsedVolume : undefined;
 
       return (
         <Form.Group>

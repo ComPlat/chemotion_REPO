@@ -14,9 +14,14 @@ FactoryBot.define do
 
     trait :with_wells do
       after(:create) do |wellplate|
+        # One shared sample for all 96 wells. The well factory's `association :sample`
+        # otherwise cascades a full sample (molecule + analysis container + user +
+        # collection) per well -- 96 heavy creates, ~12s/example. Specs using this
+        # trait assert well positions/readouts, never distinct per-well samples.
+        sample = FactoryBot.create(:sample)
         (1..8).each do |pos_y|
           (1..12).each do |pos_x|
-            FactoryBot.create(:well, wellplate: wellplate, position_x: pos_x, position_y: pos_y)
+            FactoryBot.create(:well, wellplate: wellplate, sample: sample, position_x: pos_x, position_y: pos_y)
           end
         end
       end

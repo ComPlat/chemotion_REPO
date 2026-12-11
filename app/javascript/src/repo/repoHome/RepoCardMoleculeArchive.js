@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button, Card, OverlayTrigger, Tooltip } from 'react-bootstrap';
 import Aviator from 'aviator';
+import { seedMoleculeArchiveSearch } from 'src/repo/chemrepo/publicationSearch/searchSeed';
 
 const formatCount = (n) => {
   const num = Number(n);
@@ -17,7 +18,10 @@ const RepoCardMoleculeArchive = (params) => {
     count = publishedStatics.find(p => (p.el_type === 'sample' && p.ex_type === 'xvial'))?.e_cnt || 0;
   }
   const tooltipView = <Tooltip id="id_archive_tip">Click to view chemical compounds</Tooltip>;
-  const goArchive = () => Aviator.navigate('/home/moleculeArchive');
+  const goArchive = () => {
+    seedMoleculeArchiveSearch();
+    Aviator.navigate('/home/publications');
+  };
 
   return (
     <Card className="repo-molecule-archive h-100 w-100">

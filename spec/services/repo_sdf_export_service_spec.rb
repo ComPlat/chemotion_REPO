@@ -40,7 +40,7 @@ RSpec.describe RepoSdfExportService do
     let(:doi) { Struct.new(:full_doi).new('10.14272/CRS-1') }
 
     let(:publication) do
-      Struct.new(:id, :element, :doi, :published_at, :element_type)
+      Struct.new(:id, :element, :public_doi, :published_at, :element_type)
             .new(1, sample, doi, Time.utc(2026, 1, 1, 12), 'Sample')
     end
 

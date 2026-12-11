@@ -5997,10 +5997,10 @@ chem-generic-ui-viewer@^1.7.0:
     react-bootstrap "~2.10.5"
     uuid "^11.1.1"
 
-chem-generic-ui@^2.2.2:
-  version "2.2.2"
-  resolved "https://registry.yarnpkg.com/chem-generic-ui/-/chem-generic-ui-2.2.2.tgz#8b2c5e864a1c17a7dc04ef7a5ac3f12954b3bb32"
-  integrity sha512-Odss1cjzMOFXdMnkmz0UstFW5G6KeY1EaNHDX437Z30RD/6lYZ9ZI27JsfiPP5xD6aOI0Ew0x/lvDrqLkbCS5A==
+chem-generic-ui@2.2.4-rc1:
+  version "2.2.4-rc1"
+  resolved "https://registry.yarnpkg.com/chem-generic-ui/-/chem-generic-ui-2.2.4-rc1.tgz#6f5b13d3b1c5e2507ee9e32ae9f4f62dd1a39e24"
+  integrity sha512-FWLbttw3S4uy1MjqKrYAeA7u4GKbY+facxSj3IwI8luwWHT5cD+v3O0leoJ0XSHFnYdbJSlTAfqHZHGrEyGglw==
   dependencies:
     "@fortawesome/fontawesome-svg-core" "^6.5.2"
     "@fortawesome/free-regular-svg-icons" "^6.5.2"
@@ -9433,6 +9433,11 @@ he@^1.2.0:
   version "1.2.0"
   resolved "https://registry.yarnpkg.com/he/-/he-1.2.0.tgz#84ae65fa7eafb165fddb61566ae14baf05664f0f"
   integrity sha512-F/1DnUGPopORZi0ni+CvrCgHQ5FyEAHRLSApuYWMmrbSwoN2Mn/7k+Gl38gJnR7yyDZk6WLXwiGod1JOWNDKGw==
+
+hoist-non-react-statics@^1.0.3:
+  version "1.2.0"
+  resolved "https://registry.yarnpkg.com/hoist-non-react-statics/-/hoist-non-react-statics-1.2.0.tgz#aa448cf0986d55cc40773b17174b7dd066cb7cfb"
+  integrity sha512-r8huvKK+m+VraiRipdZYc+U4XW43j6OFG/oIafe7GfDbRpCduRoX9JI/DRxqgtBSCeL+et6N6ibZoedHS2NyOQ==
 
 hoist-non-react-statics@^3.3.0, hoist-non-react-statics@^3.3.1, hoist-non-react-statics@^3.3.2:
   version "3.3.2"
@@ -13851,6 +13856,13 @@ rc-virtual-list@^3.11.1, rc-virtual-list@^3.5.1, rc-virtual-list@^3.5.2:
     rc-resize-observer "^1.0.0"
     rc-util "^5.36.0"
 
+react-async-script-loader@^0.3.0:
+  version "0.3.0"
+  resolved "https://registry.yarnpkg.com/react-async-script-loader/-/react-async-script-loader-0.3.0.tgz#c742b3ca25e08ba61ab7eb64371f814027692b86"
+  integrity sha512-g2pokd4l9IG95RlKmrthyxMl5tSrlEQgRC18skLpyuDDkljsuR8UHAnf27Oy/Fkl0PfXCkWWG/VDjsiifDCJtA==
+  dependencies:
+    hoist-non-react-statics "^1.0.3"
+
 react-barcode@^1.1.0:
   version "1.6.1"
   resolved "https://registry.yarnpkg.com/react-barcode/-/react-barcode-1.6.1.tgz#cb0437299536a74e1a371631713cbff29026e555"
@@ -14151,10 +14163,13 @@ react-markdown@^6.0.2:
     unist-util-visit "^2.0.0"
     vfile "^4.0.0"
 
-react-molviewer@^1.1.3:
-  version "1.4.1"
-  resolved "https://registry.yarnpkg.com/react-molviewer/-/react-molviewer-1.4.1.tgz#e8b61eaac0e68fba485df1916fdcfc84359a8fa1"
-  integrity sha512-fdgJ/W7f5WApnOjU0h0sCKXcsmhsKvyDgluCl1awB5G8/bdNO5LIAOjCKujXhLzBKBV6n3JOIzLizyItb7Q2cg==
+react-molviewer@^1.5.3:
+  version "1.5.3"
+  resolved "https://registry.yarnpkg.com/react-molviewer/-/react-molviewer-1.5.3.tgz#039c28790e282afa46ad2a0422608ce1b31e08c3"
+  integrity sha512-pf9ZvX6bSYERdqQ9LO05TFF8Qn2Qq/cy0q0ePs76Onl9p9NkOdLFbQBSpG2OzEvcvmjoR0+JAQBTgtC2neMoaQ==
+  dependencies:
+    react-async-script-loader "^0.3.0"
+    regenerator-runtime "^0.14.1"
 
 react-motion@^0.5.2:
   version "0.5.2"
@@ -14584,7 +14599,7 @@ regenerator-runtime@^0.13.4, regenerator-runtime@^0.13.7:
   resolved "https://registry.yarnpkg.com/regenerator-runtime/-/regenerator-runtime-0.13.11.tgz#f6dca3e7ceec20590d07ada785636a90cdca17f9"
   integrity sha512-kY1AZVr2Ra+t+piVaJ4gxaFaReZVH40AKNo7UCX6W+dEwBo/2oZJzqfuN1qLq1oL45o56cPaTXELwrTh8Fpggg==
 
-regenerator-runtime@^0.14.0:
+regenerator-runtime@^0.14.0, regenerator-runtime@^0.14.1:
   version "0.14.1"
   resolved "https://registry.yarnpkg.com/regenerator-runtime/-/regenerator-runtime-0.14.1.tgz#356ade10263f685dda125100cd862c1db895327f"
   integrity sha512-dYnhHh0nJoMfnkZs6GmmhFknAGRrLznOu5nc9ML+EJxGvrx6H7teuevqVqCuPcPK//3eDrrjQhehXVx9cnkGdw==
@@ -14703,15 +14718,15 @@ repeat-string@^1.0.0, repeat-string@^1.6.1:
   resolved "https://registry.yarnpkg.com/repeat-string/-/repeat-string-1.6.1.tgz#8dcae470e1c88abc2d600fff4a776286da75e637"
   integrity sha512-PV0dzCYDNfRi1jCDbJzpW7jNNDRuCOG/jI5ctQcGKt/clZD+YcPS3yIlWuTJMmESC8aevCFmWJy5wjAFgNqN6w==
 
-repo-review-ui@^3.0.0-rc3:
-  version "3.0.0-rc3"
-  resolved "https://registry.yarnpkg.com/repo-review-ui/-/repo-review-ui-3.0.0-rc3.tgz#2ee8077cd8eb8dd589b8620ccbc90f2d9fd005ec"
-  integrity sha512-XQeDiss5CzbWWCyaMtbVPBz7tq1819tJe12aQUM/VoP+YSYx6COSq4XtOUXYRXWmfY9uQt6iXbNxcodn+DUG/w==
+repo-review-ui@^3.0.2:
+  version "3.0.2"
+  resolved "https://registry.yarnpkg.com/repo-review-ui/-/repo-review-ui-3.0.2.tgz#b069b1b00cd44887fb2e549bff2c3a40ba37ea18"
+  integrity sha512-x2CVhfPZCUaostm/sRhNXqgo7hyLr2GYDM3Rpcld7zKmJr0MKsLxBFRgUTqfZzW9mCzjgytvI9WHmLAL/4ztcA==
   dependencies:
     lodash "^4.18.1"
     prop-types "^15.8.1"
     react-draggable "^4.4.6"
-    uuid "^9.0.1"
+    uuid "^14.0.0"
 
 request-progress@^3.0.0:
   version "3.0.0"
@@ -16654,6 +16669,11 @@ uuid@^13.0.0:
   resolved "https://registry.yarnpkg.com/uuid/-/uuid-13.0.0.tgz#263dc341b19b4d755eb8fe36b78d95a6b65707e8"
   integrity sha512-XQegIaBTVUjSHliKqcnFqYypAd4S+WCYt5NIeRs6w/UAry7z8Y9j5ZwRRL4kzq9U3sD6v+85er9FvkEaBpji2w==
 
+uuid@^14.0.0:
+  version "14.0.2"
+  resolved "https://registry.yarnpkg.com/uuid/-/uuid-14.0.2.tgz#d5ae03e4db0881c87271f8b0b9bd7312d02c799a"
+  integrity sha512-xZe/16rV4aa+HGSOCiY2YeLT1OybRLrrkL/Rqaq7p7GMVXjFh+6wN4oMYgjFmnSnhY8t6Xpdl2l9qmnHYuMHwQ==
+
 uuid@^3.3.2:
   version "3.4.0"
   resolved "https://registry.npmjs.org/uuid/-/uuid-3.4.0.tgz"
@@ -16664,7 +16684,7 @@ uuid@^8.3.2:
   resolved "https://registry.yarnpkg.com/uuid/-/uuid-8.3.2.tgz#80d5b5ced271bb9af6c445f21a1a04c606cefbe2"
   integrity sha512-+NYs2QeMWy+GWFOEm9xnn6HCDp0l7QBD7ml8zLUmJ+93Q5NF0NocErnwkTkXVFNiX3/fpC6afS8Dhb/gz7R7eg==
 
-uuid@^9.0.0, uuid@^9.0.1:
+uuid@^9.0.0:
   version "9.0.1"
   resolved "https://registry.yarnpkg.com/uuid/-/uuid-9.0.1.tgz#e188d4c8853cc722220392c424cd637f32293f30"
   integrity sha512-b+1eJOlsR9K8HJpow9Ok3fiWOWSIcIzXodvv0rQjVoOVNpWMpxf1wZNpt4y9h10odCNrqnYp1OBzRktckBe3sA==

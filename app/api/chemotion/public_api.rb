@@ -2,6 +2,24 @@
 
 module Chemotion
   class PublicAPI < Grape::API
+    # A tampered, truncated or expired token is a client error, not a server
+    # error: answer 401 instead of letting the exception bubble up as a 500.
+    # Logged with request context (never the token itself) so a genuine editor
+    # session can still be told apart from a scanner probing the public URL.
+    rescue_from Errors::DecodeError, Errors::ExpiredSignature do |e|
+      req = Rack::Request.new(env)
+      token = req.params['token'] || req.params['key']
+      # nil means "not in the query string or a form body" - the callback posts
+      # its key as JSON, which Rack does not parse here, so absence is not proof
+      # the caller sent nothing.
+      shape = token.nil? ? 'not-in-query' : "length=#{token.length} segments=#{token.count('.') + 1}"
+      Rails.logger.warn(
+        "[public_api] rejected token on #{req.path}: #{e.class} - #{e.message}; " \
+        "ip=#{req.ip} ua=#{req.user_agent.inspect} referer=#{req.referer.inspect} token #{shape}",
+      )
+      error!('401 Unauthorized', 401)
+    end
+
     helpers do
       def send_notification(attachment, user, status, has_error = false)
         data_args = { filename: attachment.filename, comment: 'the file has been updated' }

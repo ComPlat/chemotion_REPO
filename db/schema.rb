@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema.define(version: 2026_05_08_094008) do
+ActiveRecord::Schema.define(version: 2026_11_03_120000) do
 
   # These are extensions that must be enabled in order to support this database
   enable_extension "hstore"
@@ -443,6 +443,24 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
     t.index ["sample_id"], name: "index_components_on_sample_id"
   end
 
+  create_table "compound_open_data_caches", force: :cascade do |t|
+    t.integer "x_id"
+    t.integer "x_sample_id"
+    t.jsonb "x_data"
+    t.datetime "x_created_at"
+    t.datetime "x_updated_at"
+    t.string "x_inchikey"
+    t.string "x_sum_formular"
+    t.string "x_cano_smiles"
+    t.string "x_external_label"
+    t.string "x_short_label"
+    t.string "x_name"
+    t.jsonb "x_stereo"
+    t.datetime "synced_at", null: false
+    t.index "((x_data ->> 'xid'::text))", name: "index_compound_open_data_caches_on_xid"
+    t.index ["x_inchikey"], name: "index_compound_open_data_caches_on_x_inchikey"
+  end
+
   create_table "computed_props", id: :serial, force: :cascade do |t|
     t.integer "molecule_id"
     t.float "max_potential", default: 0.0
@@ -794,6 +812,16 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
     t.datetime "created_at"
     t.datetime "updated_at"
     t.index ["taggable_id"], name: "index_element_tags_on_taggable_id"
+  end
+
+  create_table "element_variations", force: :cascade do |t|
+    t.bigint "element_id", null: false
+    t.jsonb "variations", default: {}, null: false
+    t.datetime "created_at", precision: 6, null: false
+    t.datetime "updated_at", precision: 6, null: false
+    t.jsonb "layout", default: {}, null: false
+    t.index ["element_id"], name: "index_element_variations_on_element_id", unique: true
+    t.index ["variations"], name: "index_element_variations_on_variations", using: :gin
   end
 
   create_table "elemental_compositions", id: :serial, force: :cascade do |t|
@@ -1191,6 +1219,15 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["message_id", "user_id"], name: "index_notifications_on_message_id_and_user_id", unique: true
+  end
+
+  create_table "ols_term_lookups", force: :cascade do |t|
+    t.string "ontology", null: false
+    t.string "term_id", null: false
+    t.jsonb "data", null: false
+    t.datetime "created_at", precision: 6, null: false
+    t.datetime "updated_at", precision: 6, null: false
+    t.index ["ontology", "term_id"], name: "index_ols_term_lookups_on_ontology_and_term_id", unique: true
   end
 
   create_table "ols_terms", id: :serial, force: :cascade do |t|
@@ -2103,6 +2140,130 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
   add_foreign_key "sample_tasks", "users", column: "creator_id"
   add_foreign_key "sequence_based_macromolecule_samples", "sequence_based_macromolecules"
   add_foreign_key "sequence_based_macromolecule_samples", "users"
+  create_function :calculate_collection_space, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.calculate_collection_space(collectionid integer)
+       RETURNS bigint
+       LANGUAGE plpgsql
+      AS $function$
+      declare
+          used_space bigint default 0;
+          element_types text[] := array['Sample', 'Reaction', 'Wellplate', 'Screen', 'ResearchPlan'];
+          element_table text;
+          element_space bigint;
+      begin
+          foreach element_table in array element_types loop
+              execute format('select sum(calculate_element_space(id, $1)) from collections_%s where collection_id = $2', lower(element_table))
+              into element_space
+              using element_table, collectionId;
+              used_space := used_space + coalesce(element_space, 0);
+          end loop;
+          return coalesce(used_space, 0);
+      end;
+      $function$
+  SQL
+  create_function :calculate_dataset_space, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.calculate_dataset_space(cid integer)
+       RETURNS bigint
+       LANGUAGE plpgsql
+      AS $function$
+      declare
+          used_space bigint default 0;
+      begin
+          select sum((attachment_data->'metadata'->'size')::bigint) into used_space
+          from attachments
+          where attachable_type = 'Container' and attachable_id = cid
+              and attachable_id in (select id from containers where container_type = 'dataset');
+          return COALESCE(used_space,0);
+      end;$function$
+  SQL
+  create_function :calculate_element_space, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.calculate_element_space(el_id integer, el_type text)
+       RETURNS bigint
+       LANGUAGE plpgsql
+      AS $function$
+      declare
+          used_space_attachments bigint default 0;
+          used_space_datasets bigint default 0;
+          used_space bigint default 0;
+      begin
+          select sum((attachment_data->'metadata'->'size')::bigint) into used_space_attachments
+          from attachments
+          where attachable_type = el_type and attachable_id = el_id;
+          used_space = COALESCE(used_space_attachments, 0);
+
+          select sum(calculate_dataset_space(descendant_id)) into used_space_datasets
+          from container_hierarchies where ancestor_id = (select id from containers where containable_id = el_id and containable_type = el_type);
+          used_space = used_space + COALESCE(used_space_datasets, 0);
+
+          return COALESCE(used_space, 0);
+      end;$function$
+  SQL
+  create_function :calculate_used_space, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.calculate_used_space(userid integer)
+       RETURNS bigint
+       LANGUAGE plpgsql
+      AS $function$
+      declare
+          used_space_samples bigint default 0;
+          used_space_reactions bigint default 0;
+          used_space_wellplates bigint default 0;
+          used_space_screens bigint default 0;
+          used_space_research_plans bigint default 0;
+          used_space_reports bigint default 0;
+          used_space_inbox bigint default 0;
+          used_space bigint default 0;
+      begin
+          select sum(calculate_element_space(s.sample_id, 'Sample')) into used_space_samples from (
+              select distinct sample_id
+              from collections_samples
+              where collection_id in (select id from collections where user_id = userId)
+          ) s;
+          used_space = COALESCE(used_space_samples,0);
+          
+          select sum(calculate_element_space(r.reaction_id, 'Reaction')) into used_space_reactions from (
+              select distinct reaction_id
+              from collections_reactions
+              where collection_id in (select id from collections where user_id = userId)
+          ) r;
+          used_space = used_space + COALESCE(used_space_reactions,0);
+
+          select sum(calculate_element_space(wp.wellplate_id, 'Wellplate')) into used_space_wellplates from (
+              select distinct wellplate_id
+              from collections_wellplates
+              where collection_id in (select id from collections where user_id = userId)
+          ) wp;
+          used_space = used_space + COALESCE(used_space_wellplates,0);
+
+          select sum(calculate_element_space(wp.screen_id, 'Screen')) into used_space_screens from (
+              select distinct screen_id
+              from collections_screens
+              where collection_id in (select id from collections where user_id = userId)
+          ) wp;
+          used_space = used_space + COALESCE(used_space_screens,0);
+
+          select sum(calculate_element_space(rp.research_plan_id, 'ResearchPlan')) into used_space_research_plans from (
+              select distinct research_plan_id
+              from collections_research_plans
+              where collection_id in (select id from collections where user_id = userId)
+          ) rp;
+          used_space = used_space + COALESCE(used_space_research_plans,0);
+
+          select sum(calculate_element_space(id, 'Report')) into used_space_reports
+          from reports
+          where author_id = userId;
+          used_space = used_space + COALESCE(used_space_reports,0);
+
+          select sum((attachment_data->'metadata'->'size')::bigint) into used_space_inbox
+          from attachments
+          where attachable_type = 'Container'
+              and attachable_id is null and created_for = userId;
+              -- attachable_id is missing (why?), if this is a bug (and was fixed) change statement to
+              -- and attachable_id = (select id from containers where containable_type='User' and containable_id=UserID);
+          used_space = used_space + COALESCE(used_space_inbox,0);
+
+          return COALESCE(used_space,0);
+      end;$function$
+  SQL
   create_function :collection_shared_names, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.collection_shared_names(user_id integer, collection_id integer)
        RETURNS json
@@ -2120,18 +2281,13 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
   SQL
   create_function :com_xvial, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.com_xvial(p_allow boolean DEFAULT false)
-       RETURNS SETOF compound_open_data_locals
-       LANGUAGE plpgsql
+       RETURNS TABLE(x_id integer, x_sample_id integer, x_data jsonb, x_created_at timestamp without time zone, x_updated_at timestamp without time zone, x_inchikey character varying, x_sum_formular character varying, x_cano_smiles character varying, x_external_label character varying, x_short_label character varying, x_name character varying, x_stereo jsonb)
+       LANGUAGE sql
+       STABLE
       AS $function$
-      begin
-      	if p_allow IS false then
-      		return QUERY SELECT compound_open_data_locals.* FROM compound_open_data_locals;
-      	elsif EXISTS(select * from to_regclass('compound_open_data') where to_regclass is not null) then
-      	   RETURN QUERY SELECT compound_open_data.* FROM compound_open_data;
-      	else
-      	   return QUERY SELECT compound_open_data_locals.* FROM compound_open_data_locals;
-          end if;
-      END
+        SELECT c.x_id, c.x_sample_id, c.x_data, c.x_created_at, c.x_updated_at, c.x_inchikey,
+               c.x_sum_formular, c.x_cano_smiles, c.x_external_label, c.x_short_label, c.x_name, c.x_stereo
+        FROM compound_open_data_caches c;
       $function$
   SQL
   create_function :detail_level_for_sample, sql_definition: <<-'SQL'
@@ -2243,6 +2399,94 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
              select user_id from users_groups where group_id = $1
       $function$
   SQL
+  create_function :jsonb_diff, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.jsonb_diff(old jsonb, new jsonb)
+       RETURNS jsonb
+       LANGUAGE plpgsql
+      AS $function$
+      DECLARE
+        result jsonb := '{}'::jsonb;
+        v RECORD;
+        nested_diff jsonb;
+        new_length int;
+        old_length int;
+      BEGIN
+        -- If old is NULL, return the new object as the full difference
+        IF old IS NULL OR jsonb_typeof(old) = 'null' THEN
+          RETURN new;
+        END IF;
+
+        -- If new is NULL, return an empty JSON
+        IF new IS NULL OR jsonb_typeof(new) = 'null' THEN
+          RETURN '{}'::jsonb;
+        END IF;
+
+        -- Handle top-level arrays
+        IF jsonb_typeof(old) = 'array' AND jsonb_typeof(new) = 'array' THEN
+          IF result = '{}' THEN
+            result := '[]';
+          END IF;
+
+          -- If arrays are equal, return an empty JSON
+          IF old = new THEN
+            RETURN '[]'::jsonb;
+          ELSE
+            -- Return the new array as the diff
+            -- Get array lengths
+            new_length := JSONB_ARRAY_LENGTH(new);
+            old_length := JSONB_ARRAY_LENGTH(old);
+
+            -- Loop through the array using an index
+            FOR i IN 0..new_length-1 LOOP
+              IF i <= old_length THEN
+                IF jsonb_typeof(new[i]) IN ('object','array') AND jsonb_typeof(old[i]) IN ('object','array') THEN
+                  nested_diff := jsonb_diff(old[i], new[i]);
+                  IF nested_diff <> '{}'::jsonb THEN
+                    result := result || nested_diff;
+                  END IF;
+                ELSIF new[i] IS DISTINCT FROM old[i] THEN
+                  result := result || new[i];
+                END IF;
+              ELSE
+                RETURN new[i];
+              END IF;
+            END LOOP;
+            RETURN result;
+          END IF;
+        END IF;
+
+        -- If types differ (object vs. array), return the full new value
+        IF jsonb_typeof(old) <> jsonb_typeof(new) THEN
+          RETURN new;
+        END IF;
+
+        -- Iterate through each key-value pair in new
+        FOR v IN SELECT * FROM jsonb_each(new) LOOP
+          -- If the key is an object in both old and new, recurse
+          IF jsonb_typeof(old -> v.key) = 'object' AND jsonb_typeof(new -> v.key) = 'object' THEN
+            nested_diff := jsonb_diff(old -> v.key, new -> v.key);
+            IF nested_diff <> '{}'::jsonb THEN
+              result := result || jsonb_build_object(v.key, nested_diff);
+            END IF;
+          -- If values are different, add to the result
+          ELSIF (old -> v.key) IS DISTINCT FROM v.value THEN
+            result := result || jsonb_build_object(v.key, v.value);
+          END IF;
+        END LOOP;
+
+        -- Iterate through each key-value pair in old
+        FOR v in SELECT * from jsonb_each(old) LOOP
+          -- If value was deleted
+          IF new -> v.key IS NULL AND jsonb_typeof(v.value) = 'object' THEN
+            -- Append to result with value 'deleted'
+            result := result || jsonb_build_object(v.key, 'deleted');
+          END IF;
+        END LOOP;
+
+        RETURN result;
+      END;
+      $function$
+  SQL
   create_function :lab_record_layers_changes, sql_definition: <<-'SQL'
       CREATE OR REPLACE FUNCTION public.lab_record_layers_changes()
        RETURNS trigger
@@ -2285,323 +2529,31 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
          and l.element_type = $1 and l.element_id = $2
        $function$
   SQL
-  create_function :pub_reactions_by_molecule, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.pub_reactions_by_molecule(collection_id integer, molecule_id integer)
-       RETURNS TABLE(reaction_ids integer)
-       LANGUAGE sql
-      AS $function$
-          (select r.id from collections c, collections_reactions cr, reactions r, reactions_samples rs, samples s,molecules m
-           where c.id=$1 and c.id = cr.collection_id and cr.reaction_id = r.id
-           and r.id = rs.reaction_id and rs.sample_id = s.id and rs.type in ('ReactionsProductSample')
-           and c.deleted_at is null and cr.deleted_at is null and r.deleted_at is null and rs.deleted_at is null and s.deleted_at is null and m.deleted_at is null
-           and s.molecule_id = m.id and m.id=$2)
-        $function$
-  SQL
-  create_function :set_dataset_klasses_identifier, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.set_dataset_klasses_identifier()
-       RETURNS trigger
-       LANGUAGE plpgsql
-      AS $function$
-      begin
-      	update dataset_klasses set identifier = gen_random_uuid() where identifier is null;
-        return new;
-      end
-      $function$
-  SQL
-  create_function :set_element_klasses_identifier, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.set_element_klasses_identifier()
-       RETURNS trigger
-       LANGUAGE plpgsql
-      AS $function$
-      begin
-      	update element_klasses set identifier = gen_random_uuid() where identifier is null;
-        return new;
-      end
-      $function$
-  SQL
-  create_function :set_segment_klasses_identifier, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.set_segment_klasses_identifier()
-       RETURNS trigger
-       LANGUAGE plpgsql
-      AS $function$
-      begin
-      	update segment_klasses set identifier = gen_random_uuid() where identifier is null;
-        return new;
-      end
-      $function$
-  SQL
-  create_function :shared_user_as_json, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.shared_user_as_json(in_user_id integer, in_current_user_id integer)
-       RETURNS json
-       LANGUAGE plpgsql
-      AS $function$
-         begin
-          if (in_user_id = in_current_user_id) then
-            return null;
-          else
-            return (select row_to_json(result) from (
-            select users.id, users.name_abbreviation as initials ,users.type,users.first_name || chr(32) || users.last_name as name
-            from users where id = $1
-            ) as result);
-          end if;
-          end;
-       $function$
-  SQL
-  create_function :update_users_matrix, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.update_users_matrix()
-       RETURNS trigger
-       LANGUAGE plpgsql
-      AS $function$
-      begin
-      	if (TG_OP='INSERT') then
-          PERFORM generate_users_matrix(null);
-      	end if;
-
-      	if (TG_OP='UPDATE') then
-      	  if new.enabled <> old.enabled or new.deleted_at <> new.deleted_at then
-            PERFORM generate_users_matrix(null);
-      	  elsif new.include_ids <> old.include_ids then
-            PERFORM generate_users_matrix(new.include_ids || old.include_ids);
-          elsif new.exclude_ids <> old.exclude_ids then
-            PERFORM generate_users_matrix(new.exclude_ids || old.exclude_ids);
-      	  end if;
-      	end if;
-        return new;
-      end
-      $function$
-  SQL
-  create_function :user_as_json, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.user_as_json(user_id integer)
-       RETURNS json
-       LANGUAGE sql
-      AS $function$
-         select row_to_json(result) from (
-           select users.id, users.name_abbreviation as initials ,users.type,users.first_name || chr(32) || users.last_name as name
-           from users where id = $1
-         ) as result
-       $function$
-  SQL
-  create_function :user_ids, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.user_ids(user_id integer)
-       RETURNS TABLE(user_ids integer)
-       LANGUAGE sql
-      AS $function$
-          select $1 as id
-          union
-          (select users.id from users inner join users_groups ON users.id = users_groups.group_id WHERE users.deleted_at IS null
-         and users.type in ('Group') and users_groups.user_id = $1)
-        $function$
-  SQL
-  create_function :user_instrument, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.user_instrument(user_id integer, sc text)
-       RETURNS TABLE(instrument text)
-       LANGUAGE sql
-      AS $function$
-             select distinct extended_metadata -> 'instrument' as instrument from containers c
-             where c.container_type='dataset' and c.id in
-             (select ch.descendant_id from containers sc,container_hierarchies ch, samples s, users u
-             where sc.containable_type in ('Sample','Reaction') and ch.ancestor_id=sc.id and sc.containable_id=s.id
-             and s.created_by = u.id and u.id = $1 and ch.generations=3 group by descendant_id)
-             and upper(extended_metadata -> 'instrument') like upper($2 || '%')
-             order by extended_metadata -> 'instrument' limit 10
-           $function$
-  SQL
-  create_function :set_samples_mol_rdkit, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.set_samples_mol_rdkit()
-       RETURNS trigger
-       LANGUAGE plpgsql
-      AS $function$
-      begin
-      	if (TG_OP='INSERT') then
-      		insert into rdkit.mols values (new.id, mol_from_ctab(encode(new.molfile, 'escape')::cstring));
-      	end if;
-      	if (TG_OP='UPDATE') then
-      		if new.MOLFILE <> old.MOLFILE then
-      			update rdkit.mols set m = mol_from_ctab(encode(new.molfile, 'escape')::cstring) where id = new.id;
-      		end if;
-      	end if;
-      	return new;
-      end
-      $function$
-  SQL
-  create_function :calculate_dataset_space, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.calculate_dataset_space(cid integer)
-       RETURNS bigint
-       LANGUAGE plpgsql
-      AS $function$
-      declare
-          used_space bigint default 0;
-      begin
-          select sum((attachment_data->'metadata'->'size')::bigint) into used_space
-          from attachments
-          where attachable_type = 'Container' and attachable_id = cid
-              and attachable_id in (select id from containers where container_type = 'dataset');
-          return COALESCE(used_space,0);
-      end;$function$
-  SQL
-  create_function :calculate_element_space, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.calculate_element_space(el_id integer, el_type text)
-       RETURNS bigint
-       LANGUAGE plpgsql
-      AS $function$
-      declare
-          used_space_attachments bigint default 0;
-          used_space_datasets bigint default 0;
-          used_space bigint default 0;
-      begin
-          select sum((attachment_data->'metadata'->'size')::bigint) into used_space_attachments
-          from attachments
-          where attachable_type = el_type and attachable_id = el_id;
-          used_space = COALESCE(used_space_attachments, 0);
-
-          select sum(calculate_dataset_space(descendant_id)) into used_space_datasets
-          from container_hierarchies where ancestor_id = (select id from containers where containable_id = el_id and containable_type = el_type);
-          used_space = used_space + COALESCE(used_space_datasets, 0);
-
-          return COALESCE(used_space, 0);
-      end;$function$
-  SQL
-  create_function :calculate_collection_space, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.calculate_collection_space(collectionid integer)
-       RETURNS bigint
-       LANGUAGE plpgsql
-      AS $function$
-      declare
-          used_space bigint default 0;
-          element_types text[] := array['Sample', 'Reaction', 'Wellplate', 'Screen', 'ResearchPlan'];
-          element_table text;
-          element_space bigint;
-      begin
-          foreach element_table in array element_types loop
-              execute format('select sum(calculate_element_space(id, $1)) from collections_%s where collection_id = $2', lower(element_table))
-              into element_space
-              using element_table, collectionId;
-              used_space := used_space + coalesce(element_space, 0);
-          end loop;
-          return coalesce(used_space, 0);
-      end;
-      $function$
-  SQL
-  create_function :calculate_used_space, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.calculate_used_space(userid integer)
-       RETURNS bigint
-       LANGUAGE plpgsql
-      AS $function$
-      declare
-          used_space_samples bigint default 0;
-          used_space_reactions bigint default 0;
-          used_space_wellplates bigint default 0;
-          used_space_screens bigint default 0;
-          used_space_research_plans bigint default 0;
-          used_space_reports bigint default 0;
-          used_space_inbox bigint default 0;
-          used_space bigint default 0;
-      begin
-          select sum(calculate_element_space(s.sample_id, 'Sample')) into used_space_samples from (
-              select distinct sample_id
-              from collections_samples
-              where collection_id in (select id from collections where user_id = userId)
-          ) s;
-          used_space = COALESCE(used_space_samples,0);
-          
-          select sum(calculate_element_space(r.reaction_id, 'Reaction')) into used_space_reactions from (
-              select distinct reaction_id
-              from collections_reactions
-              where collection_id in (select id from collections where user_id = userId)
-          ) r;
-          used_space = used_space + COALESCE(used_space_reactions,0);
-
-          select sum(calculate_element_space(wp.wellplate_id, 'Wellplate')) into used_space_wellplates from (
-              select distinct wellplate_id
-              from collections_wellplates
-              where collection_id in (select id from collections where user_id = userId)
-          ) wp;
-          used_space = used_space + COALESCE(used_space_wellplates,0);
-
-          select sum(calculate_element_space(wp.screen_id, 'Screen')) into used_space_screens from (
-              select distinct screen_id
-              from collections_screens
-              where collection_id in (select id from collections where user_id = userId)
-          ) wp;
-          used_space = used_space + COALESCE(used_space_screens,0);
-
-          select sum(calculate_element_space(rp.research_plan_id, 'ResearchPlan')) into used_space_research_plans from (
-              select distinct research_plan_id
-              from collections_research_plans
-              where collection_id in (select id from collections where user_id = userId)
-          ) rp;
-          used_space = used_space + COALESCE(used_space_research_plans,0);
-
-          select sum(calculate_element_space(id, 'Report')) into used_space_reports
-          from reports
-          where author_id = userId;
-          used_space = used_space + COALESCE(used_space_reports,0);
-
-          select sum((attachment_data->'metadata'->'size')::bigint) into used_space_inbox
-          from attachments
-          where attachable_type = 'Container'
-              and attachable_id is null and created_for = userId;
-              -- attachable_id is missing (why?), if this is a bug (and was fixed) change statement to
-              -- and attachable_id = (select id from containers where containable_type='User' and containable_id=UserID);
-          used_space = used_space + COALESCE(used_space_inbox,0);
-
-          return COALESCE(used_space,0);
-      end;$function$
-  SQL
-  create_function :logidze_version, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.logidze_version(v bigint, data jsonb, ts timestamp with time zone)
-       RETURNS jsonb
-       LANGUAGE plpgsql
-      AS $function$
-        -- version: 2
-        DECLARE
-          buf jsonb;
-        BEGIN
-          data = data - 'log_data';
-          buf := jsonb_build_object(
-                    'ts',
-                    (extract(epoch from ts) * 1000)::bigint,
-                    'v',
-                    v,
-                    'c',
-                    data
-                    );
-          IF coalesce(current_setting('logidze.meta', true), '') <> '' THEN
-            buf := jsonb_insert(buf, '{m}', current_setting('logidze.meta')::jsonb);
-          END IF;
-          RETURN buf;
-        END;
-      $function$
-  SQL
-  create_function :logidze_filter_keys, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.logidze_filter_keys(obj jsonb, keys text[], include_columns boolean DEFAULT false)
-       RETURNS jsonb
+  create_function :logidze_capture_exception, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.logidze_capture_exception(error_data jsonb)
+       RETURNS boolean
        LANGUAGE plpgsql
       AS $function$
         -- version: 1
-        DECLARE
-          res jsonb;
-          key text;
-        BEGIN
-          res := '{}';
+      BEGIN
+        -- Feel free to change this function to change Logidze behavior on exception.
+        --
+        -- Return `false` to raise exception or `true` to commit record changes.
+        --
+        -- `error_data` contains:
+        --   - returned_sqlstate
+        --   - message_text
+        --   - pg_exception_detail
+        --   - pg_exception_hint
+        --   - pg_exception_context
+        --   - schema_name
+        --   - table_name
+        -- Learn more about available keys:
+        -- https://www.postgresql.org/docs/9.6/plpgsql-control-structures.html#PLPGSQL-EXCEPTION-DIAGNOSTICS-VALUES
+        --
 
-          IF include_columns THEN
-            FOREACH key IN ARRAY keys
-            LOOP
-              IF obj ? key THEN
-                res = jsonb_insert(res, ARRAY[key], obj->key);
-              END IF;
-            END LOOP;
-          ELSE
-            res = obj;
-            FOREACH key IN ARRAY keys
-            LOOP
-              res = res - key;
-            END LOOP;
-          END IF;
-
-          RETURN res;
-        END;
+        return false;
+      END;
       $function$
   SQL
   create_function :logidze_compact_history, sql_definition: <<-'SQL'
@@ -2646,67 +2598,52 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
         END;
       $function$
   SQL
-  create_function :logidze_capture_exception, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.logidze_capture_exception(error_data jsonb)
-       RETURNS boolean
+  create_function :logidze_create_trigger_on_table, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.logidze_create_trigger_on_table(table_name text, trigger_name text, timestamp_column text)
+       RETURNS void
        LANGUAGE plpgsql
       AS $function$
-        -- version: 1
       BEGIN
-        -- Feel free to change this function to change Logidze behavior on exception.
-        --
-        -- Return `false` to raise exception or `true` to commit record changes.
-        --
-        -- `error_data` contains:
-        --   - returned_sqlstate
-        --   - message_text
-        --   - pg_exception_detail
-        --   - pg_exception_hint
-        --   - pg_exception_context
-        --   - schema_name
-        --   - table_name
-        -- Learn more about available keys:
-        -- https://www.postgresql.org/docs/9.6/plpgsql-control-structures.html#PLPGSQL-EXCEPTION-DIAGNOSTICS-VALUES
-        --
-
-        return false;
+          -- CREATE TRIGGER logidze_on_{table_name}
+          -- Parameters: history_size_limit (integer), timestamp_column (text), filtered_columns (text[]),
+          -- include_columns (boolean), debounce_time_ms (integer)
+          EXECUTE format( '
+              CREATE TRIGGER %I
+              BEFORE UPDATE OR INSERT ON %I
+              FOR EACH ROW
+              WHEN (coalesce(current_setting(''logidze.disabled'', true), '''') <> ''on'')
+              EXECUTE PROCEDURE logidze_logger(null, %L)', trigger_name, table_name, timestamp_column);
       END;
       $function$
   SQL
-  create_function :logidze_snapshot, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.logidze_snapshot(item jsonb, ts_column text DEFAULT NULL::text, columns text[] DEFAULT NULL::text[], include_columns boolean DEFAULT false)
+  create_function :logidze_filter_keys, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.logidze_filter_keys(obj jsonb, keys text[], include_columns boolean DEFAULT false)
        RETURNS jsonb
        LANGUAGE plpgsql
       AS $function$
-        -- version: 3
+        -- version: 1
         DECLARE
-          ts timestamp with time zone;
-          k text;
+          res jsonb;
+          key text;
         BEGIN
-          item = item - 'log_data';
-          IF ts_column IS NULL THEN
-            ts := statement_timestamp();
+          res := '{}';
+
+          IF include_columns THEN
+            FOREACH key IN ARRAY keys
+            LOOP
+              IF obj ? key THEN
+                res = jsonb_insert(res, ARRAY[key], obj->key);
+              END IF;
+            END LOOP;
           ELSE
-            ts := coalesce((item->>ts_column)::timestamp with time zone, statement_timestamp());
+            res = obj;
+            FOREACH key IN ARRAY keys
+            LOOP
+              res = res - key;
+            END LOOP;
           END IF;
 
-          IF columns IS NOT NULL THEN
-            item := logidze_filter_keys(item, columns, include_columns);
-          END IF;
-
-          FOR k IN (SELECT key FROM jsonb_each(item))
-          LOOP
-            IF jsonb_typeof(item->k) = 'object' THEN
-               item := jsonb_set(item, ARRAY[k], to_jsonb(item->>k));
-            END IF;
-          END LOOP;
-
-          return json_build_object(
-            'v', 1,
-            'h', jsonb_build_array(
-                    logidze_version(1, item, ts)
-                  )
-            );
+          RETURN res;
         END;
       $function$
   SQL
@@ -2949,111 +2886,206 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
         END;
       $function$
   SQL
-  create_function :logidze_create_trigger_on_table, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.logidze_create_trigger_on_table(table_name text, trigger_name text, timestamp_column text)
-       RETURNS void
-       LANGUAGE plpgsql
-      AS $function$
-      BEGIN
-          -- CREATE TRIGGER logidze_on_{table_name}
-          -- Parameters: history_size_limit (integer), timestamp_column (text), filtered_columns (text[]),
-          -- include_columns (boolean), debounce_time_ms (integer)
-          EXECUTE format( '
-              CREATE TRIGGER %I
-              BEFORE UPDATE OR INSERT ON %I
-              FOR EACH ROW
-              WHEN (coalesce(current_setting(''logidze.disabled'', true), '''') <> ''on'')
-              EXECUTE PROCEDURE logidze_logger(null, %L)', trigger_name, table_name, timestamp_column);
-      END;
-      $function$
-  SQL
-  create_function :jsonb_diff, sql_definition: <<-'SQL'
-      CREATE OR REPLACE FUNCTION public.jsonb_diff(old jsonb, new jsonb)
+  create_function :logidze_snapshot, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.logidze_snapshot(item jsonb, ts_column text DEFAULT NULL::text, columns text[] DEFAULT NULL::text[], include_columns boolean DEFAULT false)
        RETURNS jsonb
        LANGUAGE plpgsql
       AS $function$
-      DECLARE
-        result jsonb := '{}'::jsonb;
-        v RECORD;
-        nested_diff jsonb;
-        new_length int;
-        old_length int;
-      BEGIN
-        -- If old is NULL, return the new object as the full difference
-        IF old IS NULL OR jsonb_typeof(old) = 'null' THEN
-          RETURN new;
-        END IF;
-
-        -- If new is NULL, return an empty JSON
-        IF new IS NULL OR jsonb_typeof(new) = 'null' THEN
-          RETURN '{}'::jsonb;
-        END IF;
-
-        -- Handle top-level arrays
-        IF jsonb_typeof(old) = 'array' AND jsonb_typeof(new) = 'array' THEN
-          IF result = '{}' THEN
-            result := '[]';
-          END IF;
-
-          -- If arrays are equal, return an empty JSON
-          IF old = new THEN
-            RETURN '[]'::jsonb;
+        -- version: 3
+        DECLARE
+          ts timestamp with time zone;
+          k text;
+        BEGIN
+          item = item - 'log_data';
+          IF ts_column IS NULL THEN
+            ts := statement_timestamp();
           ELSE
-            -- Return the new array as the diff
-            -- Get array lengths
-            new_length := JSONB_ARRAY_LENGTH(new);
-            old_length := JSONB_ARRAY_LENGTH(old);
-
-            -- Loop through the array using an index
-            FOR i IN 0..new_length-1 LOOP
-              IF i <= old_length THEN
-                IF jsonb_typeof(new[i]) IN ('object','array') AND jsonb_typeof(old[i]) IN ('object','array') THEN
-                  nested_diff := jsonb_diff(old[i], new[i]);
-                  IF nested_diff <> '{}'::jsonb THEN
-                    result := result || nested_diff;
-                  END IF;
-                ELSIF new[i] IS DISTINCT FROM old[i] THEN
-                  result := result || new[i];
-                END IF;
-              ELSE
-                RETURN new[i];
-              END IF;
-            END LOOP;
-            RETURN result;
+            ts := coalesce((item->>ts_column)::timestamp with time zone, statement_timestamp());
           END IF;
-        END IF;
 
-        -- If types differ (object vs. array), return the full new value
-        IF jsonb_typeof(old) <> jsonb_typeof(new) THEN
-          RETURN new;
-        END IF;
+          IF columns IS NOT NULL THEN
+            item := logidze_filter_keys(item, columns, include_columns);
+          END IF;
 
-        -- Iterate through each key-value pair in new
-        FOR v IN SELECT * FROM jsonb_each(new) LOOP
-          -- If the key is an object in both old and new, recurse
-          IF jsonb_typeof(old -> v.key) = 'object' AND jsonb_typeof(new -> v.key) = 'object' THEN
-            nested_diff := jsonb_diff(old -> v.key, new -> v.key);
-            IF nested_diff <> '{}'::jsonb THEN
-              result := result || jsonb_build_object(v.key, nested_diff);
+          FOR k IN (SELECT key FROM jsonb_each(item))
+          LOOP
+            IF jsonb_typeof(item->k) = 'object' THEN
+               item := jsonb_set(item, ARRAY[k], to_jsonb(item->>k));
             END IF;
-          -- If values are different, add to the result
-          ELSIF (old -> v.key) IS DISTINCT FROM v.value THEN
-            result := result || jsonb_build_object(v.key, v.value);
-          END IF;
-        END LOOP;
+          END LOOP;
 
-        -- Iterate through each key-value pair in old
-        FOR v in SELECT * from jsonb_each(old) LOOP
-          -- If value was deleted
-          IF new -> v.key IS NULL AND jsonb_typeof(v.value) = 'object' THEN
-            -- Append to result with value 'deleted'
-            result := result || jsonb_build_object(v.key, 'deleted');
-          END IF;
-        END LOOP;
-
-        RETURN result;
-      END;
+          return json_build_object(
+            'v', 1,
+            'h', jsonb_build_array(
+                    logidze_version(1, item, ts)
+                  )
+            );
+        END;
       $function$
+  SQL
+  create_function :logidze_version, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.logidze_version(v bigint, data jsonb, ts timestamp with time zone)
+       RETURNS jsonb
+       LANGUAGE plpgsql
+      AS $function$
+        -- version: 2
+        DECLARE
+          buf jsonb;
+        BEGIN
+          data = data - 'log_data';
+          buf := jsonb_build_object(
+                    'ts',
+                    (extract(epoch from ts) * 1000)::bigint,
+                    'v',
+                    v,
+                    'c',
+                    data
+                    );
+          IF coalesce(current_setting('logidze.meta', true), '') <> '' THEN
+            buf := jsonb_insert(buf, '{m}', current_setting('logidze.meta')::jsonb);
+          END IF;
+          RETURN buf;
+        END;
+      $function$
+  SQL
+  create_function :pub_reactions_by_molecule, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.pub_reactions_by_molecule(collection_id integer, molecule_id integer)
+       RETURNS TABLE(reaction_ids integer)
+       LANGUAGE sql
+      AS $function$
+          (select r.id from collections c, collections_reactions cr, reactions r, reactions_samples rs, samples s,molecules m
+           where c.id=$1 and c.id = cr.collection_id and cr.reaction_id = r.id
+           and r.id = rs.reaction_id and rs.sample_id = s.id and rs.type in ('ReactionsProductSample')
+           and c.deleted_at is null and cr.deleted_at is null and r.deleted_at is null and rs.deleted_at is null and s.deleted_at is null and m.deleted_at is null
+           and s.molecule_id = m.id and m.id=$2)
+        $function$
+  SQL
+  create_function :set_dataset_klasses_identifier, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.set_dataset_klasses_identifier()
+       RETURNS trigger
+       LANGUAGE plpgsql
+      AS $function$
+      begin
+      	update dataset_klasses set identifier = gen_random_uuid() where identifier is null;
+        return new;
+      end
+      $function$
+  SQL
+  create_function :set_element_klasses_identifier, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.set_element_klasses_identifier()
+       RETURNS trigger
+       LANGUAGE plpgsql
+      AS $function$
+      begin
+      	update element_klasses set identifier = gen_random_uuid() where identifier is null;
+        return new;
+      end
+      $function$
+  SQL
+  create_function :set_samples_mol_rdkit, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.set_samples_mol_rdkit()
+       RETURNS trigger
+       LANGUAGE plpgsql
+      AS $function$
+      begin
+      	if (TG_OP='INSERT') then
+      		insert into rdkit.mols values (new.id, mol_from_ctab(encode(new.molfile, 'escape')::cstring));
+      	end if;
+      	if (TG_OP='UPDATE') then
+      		if new.MOLFILE <> old.MOLFILE then
+      			update rdkit.mols set m = mol_from_ctab(encode(new.molfile, 'escape')::cstring) where id = new.id;
+      		end if;
+      	end if;
+      	return new;
+      end
+      $function$
+  SQL
+  create_function :set_segment_klasses_identifier, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.set_segment_klasses_identifier()
+       RETURNS trigger
+       LANGUAGE plpgsql
+      AS $function$
+      begin
+      	update segment_klasses set identifier = gen_random_uuid() where identifier is null;
+        return new;
+      end
+      $function$
+  SQL
+  create_function :shared_user_as_json, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.shared_user_as_json(in_user_id integer, in_current_user_id integer)
+       RETURNS json
+       LANGUAGE plpgsql
+      AS $function$
+         begin
+          if (in_user_id = in_current_user_id) then
+            return null;
+          else
+            return (select row_to_json(result) from (
+            select users.id, users.name_abbreviation as initials ,users.type,users.first_name || chr(32) || users.last_name as name
+            from users where id = $1
+            ) as result);
+          end if;
+          end;
+       $function$
+  SQL
+  create_function :update_users_matrix, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.update_users_matrix()
+       RETURNS trigger
+       LANGUAGE plpgsql
+      AS $function$
+      begin
+      	if (TG_OP='INSERT') then
+          PERFORM generate_users_matrix(null);
+      	end if;
+
+      	if (TG_OP='UPDATE') then
+      	  if new.enabled <> old.enabled or new.deleted_at <> new.deleted_at then
+            PERFORM generate_users_matrix(null);
+      	  elsif new.include_ids <> old.include_ids then
+            PERFORM generate_users_matrix(new.include_ids || old.include_ids);
+          elsif new.exclude_ids <> old.exclude_ids then
+            PERFORM generate_users_matrix(new.exclude_ids || old.exclude_ids);
+      	  end if;
+      	end if;
+        return new;
+      end
+      $function$
+  SQL
+  create_function :user_as_json, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.user_as_json(user_id integer)
+       RETURNS json
+       LANGUAGE sql
+      AS $function$
+         select row_to_json(result) from (
+           select users.id, users.name_abbreviation as initials ,users.type,users.first_name || chr(32) || users.last_name as name
+           from users where id = $1
+         ) as result
+       $function$
+  SQL
+  create_function :user_ids, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.user_ids(user_id integer)
+       RETURNS TABLE(user_ids integer)
+       LANGUAGE sql
+      AS $function$
+          select $1 as id
+          union
+          (select users.id from users inner join users_groups ON users.id = users_groups.group_id WHERE users.deleted_at IS null
+         and users.type in ('Group') and users_groups.user_id = $1)
+        $function$
+  SQL
+  create_function :user_instrument, sql_definition: <<-'SQL'
+      CREATE OR REPLACE FUNCTION public.user_instrument(user_id integer, sc text)
+       RETURNS TABLE(instrument text)
+       LANGUAGE sql
+      AS $function$
+             select distinct extended_metadata -> 'instrument' as instrument from containers c
+             where c.container_type='dataset' and c.id in
+             (select ch.descendant_id from containers sc,container_hierarchies ch, samples s, users u
+             where sc.containable_type in ('Sample','Reaction') and ch.ancestor_id=sc.id and sc.containable_id=s.id
+             and s.created_by = u.id and u.id = $1 and ch.generations=3 group by descendant_id)
+             and upper(extended_metadata -> 'instrument') like upper($2 || '%')
+             order by extended_metadata -> 'instrument' limit 10
+           $function$
   SQL
 
 
@@ -3063,11 +3095,17 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
   create_trigger :logidze_on_chemicals, sql_definition: <<-SQL
       CREATE TRIGGER logidze_on_chemicals BEFORE INSERT OR UPDATE ON public.chemicals FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
+  create_trigger :logidze_on_components, sql_definition: <<-SQL
+      CREATE TRIGGER logidze_on_components BEFORE INSERT OR UPDATE ON public.components FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
+  SQL
   create_trigger :logidze_on_containers, sql_definition: <<-SQL
       CREATE TRIGGER logidze_on_containers BEFORE INSERT OR UPDATE ON public.containers FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
   create_trigger :set_dataset_klasses_identifier, sql_definition: <<-SQL
       CREATE TRIGGER set_dataset_klasses_identifier AFTER INSERT ON public.dataset_klasses FOR EACH STATEMENT EXECUTE FUNCTION set_dataset_klasses_identifier()
+  SQL
+  create_trigger :logidze_on_device_descriptions, sql_definition: <<-SQL
+      CREATE TRIGGER logidze_on_device_descriptions BEFORE INSERT OR UPDATE ON public.device_descriptions FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
   create_trigger :set_element_klasses_identifier, sql_definition: <<-SQL
       CREATE TRIGGER set_element_klasses_identifier AFTER INSERT ON public.element_klasses FOR EACH STATEMENT EXECUTE FUNCTION set_element_klasses_identifier()
@@ -3078,11 +3116,11 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
   create_trigger :logidze_on_reactions, sql_definition: <<-SQL
       CREATE TRIGGER logidze_on_reactions BEFORE INSERT OR UPDATE ON public.reactions FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
-  create_trigger :logidze_on_samples, sql_definition: <<-SQL
-      CREATE TRIGGER logidze_on_samples BEFORE INSERT OR UPDATE ON public.samples FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
-  SQL
   create_trigger :set_samples_mol_rdkit_trg, sql_definition: <<-SQL
       CREATE TRIGGER set_samples_mol_rdkit_trg BEFORE INSERT OR UPDATE ON public.samples FOR EACH ROW EXECUTE FUNCTION set_samples_mol_rdkit()
+  SQL
+  create_trigger :logidze_on_samples, sql_definition: <<-SQL
+      CREATE TRIGGER logidze_on_samples BEFORE INSERT OR UPDATE ON public.samples FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
   create_trigger :update_users_matrix_trg, sql_definition: <<-SQL
       CREATE TRIGGER update_users_matrix_trg AFTER INSERT OR UPDATE ON public.matrices FOR EACH ROW EXECUTE FUNCTION update_users_matrix()
@@ -3114,40 +3152,7 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
   create_trigger :logidze_on_wells, sql_definition: <<-SQL
       CREATE TRIGGER logidze_on_wells BEFORE INSERT OR UPDATE ON public.wells FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
   SQL
-  create_trigger :logidze_on_device_descriptions, sql_definition: <<-SQL
-      CREATE TRIGGER logidze_on_device_descriptions BEFORE INSERT OR UPDATE ON public.device_descriptions FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
-  SQL
-  create_trigger :logidze_on_components, sql_definition: <<-SQL
-      CREATE TRIGGER logidze_on_components BEFORE INSERT OR UPDATE ON public.components FOR EACH ROW WHEN ((COALESCE(current_setting('logidze.disabled'::text, true), ''::text) <> 'on'::text)) EXECUTE FUNCTION logidze_logger('null', 'updated_at')
-  SQL
 
-  create_view "compound_open_data_locals", sql_definition: <<-SQL
-      SELECT x_id,
-      x_sample_id,
-      x_data,
-      x_created_at,
-      x_updated_at,
-      x_inchikey,
-      x_sum_formular,
-      x_cano_smiles,
-      x_external_label,
-      x_short_label,
-      x_name,
-      x_stereo
-     FROM ( SELECT NULL::integer AS x_id,
-              NULL::integer AS x_sample_id,
-              NULL::jsonb AS x_data,
-              NULL::timestamp without time zone AS x_created_at,
-              NULL::timestamp without time zone AS x_updated_at,
-              NULL::character varying AS x_inchikey,
-              NULL::character varying AS x_sum_formular,
-              NULL::character varying AS x_cano_smiles,
-              NULL::character varying AS x_external_label,
-              NULL::character varying AS x_short_label,
-              NULL::character varying AS x_name,
-              NULL::jsonb AS x_stereo) c
-    WHERE (x_id IS NOT NULL);
-  SQL
   create_view "literal_groups", sql_definition: <<-SQL
       SELECT lits.element_type,
       lits.element_id,
@@ -3173,6 +3178,32 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
        LEFT JOIN samples ON ((((lits.element_type)::text = 'Sample'::text) AND (lits.element_id = samples.id))))
        LEFT JOIN reactions ON ((((lits.element_type)::text = 'Reaction'::text) AND (lits.element_id = reactions.id))));
   SQL
+  create_view "publication_authors", sql_definition: <<-SQL
+      SELECT DISTINCT (jsonb_array_elements((taggable_data -> 'creators'::text)) ->> 'id'::text) AS author_id,
+      element_id,
+      element_type,
+          CASE
+              WHEN ((state)::text ~~ 'completed%'::text) THEN 'completed'::character varying
+              ELSE state
+          END AS state,
+      doi_id,
+      ancestry
+     FROM publications
+    WHERE (deleted_at IS NULL);
+  SQL
+  create_view "publication_ontologies", sql_definition: <<-SQL
+      SELECT root.element_type,
+      root.element_id,
+      sub.element_id AS container_id,
+      root.published_at,
+      (containers.extended_metadata -> 'kind'::text) AS ontologies,
+      btrim(split_part((containers.extended_metadata -> 'kind'::text), '|'::text, 1)) AS term_id,
+      btrim(split_part((containers.extended_metadata -> 'kind'::text), '|'::text, 2)) AS label
+     FROM publications root,
+      publications sub,
+      containers
+    WHERE (((root.state)::text ~~ 'complete%'::text) AND ((root.element_type)::text = ANY (ARRAY[('Sample'::character varying)::text, ('Reaction'::character varying)::text])) AND ((sub.element_type)::text = 'Container'::text) AND (root.id = ANY ((array_remove(string_to_array((sub.ancestry)::text, '/'::text), ''::text))::integer[])) AND (root.deleted_at IS NULL) AND (sub.element_id = containers.id));
+  SQL
   create_view "notify_messages", sql_definition: <<-SQL
       SELECT notifications.id,
       messages.id AS message_id,
@@ -3191,33 +3222,6 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
       users
     WHERE ((channels.id = messages.channel_id) AND (messages.id = notifications.message_id) AND (users.id = messages.created_by));
   SQL
-  create_view "v_samples_collections", sql_definition: <<-SQL
-      SELECT cols.id AS cols_id,
-      cols.user_id AS cols_user_id,
-      cols.sample_detail_level AS cols_sample_detail_level,
-      cols.wellplate_detail_level AS cols_wellplate_detail_level,
-      cols.shared_by_id AS cols_shared_by_id,
-      cols.is_shared AS cols_is_shared,
-      samples.id AS sams_id,
-      samples.name AS sams_name
-     FROM ((collections cols
-       JOIN collections_samples col_samples ON (((col_samples.collection_id = cols.id) AND (col_samples.deleted_at IS NULL))))
-       JOIN samples ON (((samples.id = col_samples.sample_id) AND (samples.deleted_at IS NULL))))
-    WHERE (cols.deleted_at IS NULL);
-  SQL
-  create_view "publication_authors", sql_definition: <<-SQL
-      SELECT DISTINCT (jsonb_array_elements((taggable_data -> 'creators'::text)) ->> 'id'::text) AS author_id,
-      element_id,
-      element_type,
-          CASE
-              WHEN ((state)::text ~~ 'completed%'::text) THEN 'completed'::character varying
-              ELSE state
-          END AS state,
-      doi_id,
-      ancestry
-     FROM publications
-    WHERE (deleted_at IS NULL);
-  SQL
   create_view "publication_collections", sql_definition: <<-SQL
       SELECT id,
       state,
@@ -3229,19 +3233,6 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
       published_by
      FROM publications p
     WHERE ((deleted_at IS NULL) AND ((element_type)::text = 'Collection'::text));
-  SQL
-  create_view "publication_ontologies", sql_definition: <<-SQL
-      SELECT root.element_type,
-      root.element_id,
-      sub.element_id AS container_id,
-      root.published_at,
-      (containers.extended_metadata -> 'kind'::text) AS ontologies,
-      btrim(split_part((containers.extended_metadata -> 'kind'::text), '|'::text, 1)) AS term_id,
-      btrim(split_part((containers.extended_metadata -> 'kind'::text), '|'::text, 2)) AS label
-     FROM publications root,
-      publications sub,
-      containers
-    WHERE (((root.state)::text ~~ 'complete%'::text) AND ((root.element_type)::text = ANY (ARRAY[('Sample'::character varying)::text, ('Reaction'::character varying)::text])) AND ((sub.element_type)::text = 'Container'::text) AND (root.id = ANY ((array_remove(string_to_array((sub.ancestry)::text, '/'::text), ''::text))::integer[])) AND (root.deleted_at IS NULL) AND (sub.element_id = containers.id));
   SQL
   create_view "publication_statics", sql_definition: <<-SQL
       SELECT 'sample'::text AS el_type,
@@ -3310,71 +3301,51 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
             GROUP BY (containers.extended_metadata -> 'kind'::text)) summ
     GROUP BY summ.g_type;
   SQL
-  create_view "v_publication_search_delta", sql_definition: <<-SQL
-      SELECT p.id AS publication_id,
-      p.element_type,
-      p.element_id,
-      p.published_by,
-      p.published_at,
-      (EXTRACT(year FROM p.published_at))::integer AS year_published,
-      p.doi_id,
-      COALESCE(((p.taggable_data ->> 'scheme_only'::text))::boolean, false) AS scheme_only,
-          CASE
-              WHEN ((p.element_type)::text = 'Reaction'::text) THEN r.rxno
-              ELSE NULL::character varying
-          END AS reaction_rxno,
-      m.id AS molecule_id,
-      m.iupac_name AS mol_iupac_name,
-      m.inchikey AS mol_inchikey,
-      m.inchistring AS mol_inchistring,
-      m.cano_smiles AS mol_cano_smiles,
-      m.sum_formular AS mol_sum_formular,
-      COALESCE(( SELECT array_agg(DISTINCT (pa.author_id)::integer) AS array_agg
-             FROM publication_authors pa
-            WHERE (((pa.element_type)::text = (p.element_type)::text) AND (pa.element_id = p.element_id) AND ((pa.state)::text = 'completed'::text) AND (pa.author_id ~ '^\\d+$'::text))), ARRAY[]::integer[]) AS author_ids,
-      COALESCE(( SELECT array_agg(DISTINCT po.term_id) AS array_agg
-             FROM publication_ontologies po
-            WHERE (((po.element_type)::text = (p.element_type)::text) AND (po.element_id = p.element_id) AND (po.term_id IS NOT NULL))), ARRAY[]::text[]) AS ontology_term_ids,
-      COALESCE(( SELECT jsonb_object_agg(t.term_id, t.label) AS jsonb_object_agg
-             FROM ( SELECT po.term_id,
-                      min(po.label) AS label
-                     FROM publication_ontologies po
-                    WHERE (((po.element_type)::text = (p.element_type)::text) AND (po.element_id = p.element_id) AND (po.term_id IS NOT NULL))
-                    GROUP BY po.term_id) t), '{}'::jsonb) AS ontology_term_labels,
-      COALESCE(( SELECT array_agg(DISTINCT TRIM(BOTH FROM aff.value)) AS array_agg
-             FROM jsonb_each_text(COALESCE((p.taggable_data -> 'affiliations'::text), '{}'::jsonb)) aff(key, value)
-            WHERE (COALESCE(TRIM(BOTH FROM aff.value), ''::text) <> ''::text)), ARRAY[]::text[]) AS institution_names,
-      COALESCE(
-          CASE
-              WHEN ((p.element_type)::text = 'Sample'::text) THEN ( SELECT c.label
-                 FROM (collections_samples j
-                   JOIN collections c ON (((c.id = j.collection_id) AND (c.deleted_at IS NULL))))
-                WHERE ((j.sample_id = p.element_id) AND (EXISTS ( SELECT 1
-                         FROM collections pe
-                        WHERE ((pe.label = 'Published Elements'::text) AND (pe.deleted_at IS NULL) AND ((c.ancestry)::text ~~ (('%/'::text || (pe.id)::text) || '/%'::text))))))
-                ORDER BY c."position"
-               LIMIT 1)
-              WHEN ((p.element_type)::text = 'Reaction'::text) THEN ( SELECT c.label
-                 FROM (collections_reactions j
-                   JOIN collections c ON (((c.id = j.collection_id) AND (c.deleted_at IS NULL))))
-                WHERE ((j.reaction_id = p.element_id) AND (j.deleted_at IS NULL) AND (EXISTS ( SELECT 1
-                         FROM collections pe
-                        WHERE ((pe.label = 'Published Elements'::text) AND (pe.deleted_at IS NULL) AND ((c.ancestry)::text ~~ (('%/'::text || (pe.id)::text) || '/%'::text))))))
-                ORDER BY c."position"
-               LIMIT 1)
-              ELSE NULL::text
-          END, ''::text) AS embargo_label,
-      ( SELECT (count(*))::integer AS count
-             FROM publication_ontologies po
-            WHERE (((po.element_type)::text = (p.element_type)::text) AND (po.element_id = p.element_id))) AS ana_count
-     FROM (((publications p
-       LEFT JOIN samples s ON ((((p.element_type)::text = 'Sample'::text) AND (s.id = p.element_id) AND (s.deleted_at IS NULL))))
-       LEFT JOIN molecules m ON ((((p.element_type)::text = 'Sample'::text) AND (m.id = s.molecule_id) AND (m.deleted_at IS NULL))))
-       LEFT JOIN reactions r ON ((((p.element_type)::text = 'Reaction'::text) AND (r.id = p.element_id) AND (r.deleted_at IS NULL))))
-    WHERE ((p.deleted_at IS NULL) AND ((p.state)::text = 'completed'::text) AND ((p.element_type)::text = ANY ((ARRAY['Sample'::character varying, 'Reaction'::character varying])::text[])) AND (p.published_at >= (now() - 'PT36H'::interval)));
+  create_view "v_samples_collections", sql_definition: <<-SQL
+      SELECT cols.id AS cols_id,
+      cols.user_id AS cols_user_id,
+      cols.sample_detail_level AS cols_sample_detail_level,
+      cols.wellplate_detail_level AS cols_wellplate_detail_level,
+      cols.shared_by_id AS cols_shared_by_id,
+      cols.is_shared AS cols_is_shared,
+      samples.id AS sams_id,
+      samples.name AS sams_name
+     FROM ((collections cols
+       JOIN collections_samples col_samples ON (((col_samples.collection_id = cols.id) AND (col_samples.deleted_at IS NULL))))
+       JOIN samples ON (((samples.id = col_samples.sample_id) AND (samples.deleted_at IS NULL))))
+    WHERE (cols.deleted_at IS NULL);
   SQL
+
   create_view "mv_publication_search_snapshot", materialized: true, sql_definition: <<-SQL
-      SELECT p.id AS publication_id,
+      WITH onto_terms AS MATERIALIZED (
+           SELECT po.element_type,
+              po.element_id,
+              po.term_id,
+              min(po.label) AS label,
+              count(*) AS n
+             FROM publication_ontologies po
+            GROUP BY po.element_type, po.element_id, po.term_id
+          ), onto AS MATERIALIZED (
+           SELECT ot.element_type,
+              ot.element_id,
+              array_agg(DISTINCT ot.term_id) FILTER (WHERE (ot.term_id IS NOT NULL)) AS term_ids,
+              jsonb_object_agg(ot.term_id, ot.label) FILTER (WHERE (ot.term_id IS NOT NULL)) AS term_labels,
+              (sum(ot.n))::integer AS ana_count
+             FROM onto_terms ot
+            GROUP BY ot.element_type, ot.element_id
+          ), authors AS MATERIALIZED (
+           SELECT pa.element_type,
+              pa.element_id,
+              array_agg(DISTINCT (pa.author_id)::integer) AS author_ids
+             FROM publication_authors pa
+            WHERE (((pa.state)::text = 'completed'::text) AND (pa.author_id ~ '^\\d+$'::text))
+            GROUP BY pa.element_type, pa.element_id
+          ), pub_elem_roots AS MATERIALIZED (
+           SELECT pe.id
+             FROM collections pe
+            WHERE ((pe.label = 'Published Elements'::text) AND (pe.deleted_at IS NULL))
+          )
+   SELECT p.id AS publication_id,
       p.element_type,
       p.element_id,
       p.published_by,
@@ -3392,48 +3363,60 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
       m.inchistring AS mol_inchistring,
       m.cano_smiles AS mol_cano_smiles,
       m.sum_formular AS mol_sum_formular,
-      COALESCE(( SELECT array_agg(DISTINCT (pa.author_id)::integer) AS array_agg
-             FROM publication_authors pa
-            WHERE (((pa.element_type)::text = (p.element_type)::text) AND (pa.element_id = p.element_id) AND ((pa.state)::text = 'completed'::text) AND (pa.author_id ~ '^\\d+$'::text))), ARRAY[]::integer[]) AS author_ids,
-      COALESCE(( SELECT array_agg(DISTINCT po.term_id) AS array_agg
-             FROM publication_ontologies po
-            WHERE (((po.element_type)::text = (p.element_type)::text) AND (po.element_id = p.element_id) AND (po.term_id IS NOT NULL))), ARRAY[]::text[]) AS ontology_term_ids,
-      COALESCE(( SELECT jsonb_object_agg(t.term_id, t.label) AS jsonb_object_agg
-             FROM ( SELECT po.term_id,
-                      min(po.label) AS label
-                     FROM publication_ontologies po
-                    WHERE (((po.element_type)::text = (p.element_type)::text) AND (po.element_id = p.element_id) AND (po.term_id IS NOT NULL))
-                    GROUP BY po.term_id) t), '{}'::jsonb) AS ontology_term_labels,
+      COALESCE(a.author_ids, ARRAY[]::integer[]) AS author_ids,
+      COALESCE(o.term_ids, ARRAY[]::text[]) AS ontology_term_ids,
+      COALESCE(o.term_labels, '{}'::jsonb) AS ontology_term_labels,
       COALESCE(( SELECT array_agg(DISTINCT TRIM(BOTH FROM aff.value)) AS array_agg
              FROM jsonb_each_text(COALESCE((p.taggable_data -> 'affiliations'::text), '{}'::jsonb)) aff(key, value)
             WHERE (COALESCE(TRIM(BOTH FROM aff.value), ''::text) <> ''::text)), ARRAY[]::text[]) AS institution_names,
       COALESCE(
           CASE
-              WHEN ((p.element_type)::text = 'Sample'::text) THEN ( SELECT c.label
-                 FROM (collections_samples j
-                   JOIN collections c ON (((c.id = j.collection_id) AND (c.deleted_at IS NULL))))
-                WHERE ((j.sample_id = p.element_id) AND (EXISTS ( SELECT 1
-                         FROM collections pe
-                        WHERE ((pe.label = 'Published Elements'::text) AND (pe.deleted_at IS NULL) AND ((c.ancestry)::text ~~ (('%/'::text || (pe.id)::text) || '/%'::text))))))
-                ORDER BY c."position"
-               LIMIT 1)
-              WHEN ((p.element_type)::text = 'Reaction'::text) THEN ( SELECT c.label
-                 FROM (collections_reactions j
-                   JOIN collections c ON (((c.id = j.collection_id) AND (c.deleted_at IS NULL))))
-                WHERE ((j.reaction_id = p.element_id) AND (j.deleted_at IS NULL) AND (EXISTS ( SELECT 1
-                         FROM collections pe
-                        WHERE ((pe.label = 'Published Elements'::text) AND (pe.deleted_at IS NULL) AND ((c.ancestry)::text ~~ (('%/'::text || (pe.id)::text) || '/%'::text))))))
-                ORDER BY c."position"
-               LIMIT 1)
+              WHEN ((p.element_type)::text = 'Sample'::text) THEN se.label
+              WHEN ((p.element_type)::text = 'Reaction'::text) THEN re.label
               ELSE NULL::text
           END, ''::text) AS embargo_label,
-      ( SELECT (count(*))::integer AS count
-             FROM publication_ontologies po
-            WHERE (((po.element_type)::text = (p.element_type)::text) AND (po.element_id = p.element_id))) AS ana_count
-     FROM (((publications p
+      COALESCE(o.ana_count, 0) AS ana_count,
+      (((p.element_type)::text = 'Sample'::text) AND (EXISTS ( SELECT 1
+             FROM element_tags et
+            WHERE (((et.taggable_type)::text = 'Sample'::text) AND (et.taggable_id = p.element_id) AND (COALESCE(((et.taggable_data -> 'xvial'::text) ->> 'num'::text), ''::text) <> ''::text))))) AS molecule_archive,
+      cd.provided_by AS compound_provided_by,
+      cd.group_name AS compound_group,
+      ARRAY( SELECT (lbl.id)::integer AS id
+             FROM jsonb_array_elements_text(
+                  CASE
+                      WHEN (jsonb_typeof((p.taggable_data -> 'user_labels'::text)) = 'array'::text) THEN (p.taggable_data -> 'user_labels'::text)
+                      ELSE '[]'::jsonb
+                  END) lbl(id)
+            WHERE (lbl.id ~ '^\\d+$'::text)) AS user_label_ids
+     FROM ((((((((publications p
        LEFT JOIN samples s ON ((((p.element_type)::text = 'Sample'::text) AND (s.id = p.element_id) AND (s.deleted_at IS NULL))))
        LEFT JOIN molecules m ON ((((p.element_type)::text = 'Sample'::text) AND (m.id = s.molecule_id) AND (m.deleted_at IS NULL))))
        LEFT JOIN reactions r ON ((((p.element_type)::text = 'Reaction'::text) AND (r.id = p.element_id) AND (r.deleted_at IS NULL))))
+       LEFT JOIN authors a ON ((((a.element_type)::text = (p.element_type)::text) AND (a.element_id = p.element_id))))
+       LEFT JOIN onto o ON ((((o.element_type)::text = (p.element_type)::text) AND (o.element_id = p.element_id))))
+       LEFT JOIN LATERAL ( SELECT c.label
+             FROM (collections_samples j
+               JOIN collections c ON (((c.id = j.collection_id) AND (c.deleted_at IS NULL))))
+            WHERE (((p.element_type)::text = 'Sample'::text) AND (j.sample_id = p.element_id) AND (EXISTS ( SELECT 1
+                     FROM pub_elem_roots pr
+                    WHERE ((c.ancestry)::text ~~ (('%/'::text || (pr.id)::text) || '/%'::text)))))
+            ORDER BY c."position"
+           LIMIT 1) se ON (true))
+       LEFT JOIN LATERAL ( SELECT c.label
+             FROM (collections_reactions j
+               JOIN collections c ON (((c.id = j.collection_id) AND (c.deleted_at IS NULL))))
+            WHERE (((p.element_type)::text = 'Reaction'::text) AND (j.reaction_id = p.element_id) AND (j.deleted_at IS NULL) AND (EXISTS ( SELECT 1
+                     FROM pub_elem_roots pr
+                    WHERE ((c.ancestry)::text ~~ (('%/'::text || (pr.id)::text) || '/%'::text)))))
+            ORDER BY c."position"
+           LIMIT 1) re ON (true))
+       LEFT JOIN LATERAL ( SELECT NULLIF((cod.x_data ->> 'provided_by'::text), ''::text) AS provided_by,
+              NULLIF((cod.x_data ->> 'group'::text), ''::text) AS group_name
+             FROM (element_tags et
+               JOIN compound_open_data_caches cod ON (((cod.x_data ->> 'xid'::text) = ((et.taggable_data -> 'xvial'::text) ->> 'num'::text))))
+            WHERE (((p.element_type)::text = 'Sample'::text) AND ((et.taggable_type)::text = 'Sample'::text) AND (et.taggable_id = p.element_id))
+            ORDER BY cod.x_created_at DESC NULLS LAST, cod.x_id DESC NULLS LAST, cod.id DESC
+           LIMIT 1) cd ON (true))
     WHERE ((p.deleted_at IS NULL) AND ((p.state)::text = 'completed'::text) AND ((p.element_type)::text = ANY ((ARRAY['Sample'::character varying, 'Reaction'::character varying])::text[])));
   SQL
   add_index "mv_publication_search_snapshot", ["author_ids"], name: "idx_mv_pub_search_snapshot_author_ids", using: :gin
@@ -3446,8 +3429,115 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
   add_index "mv_publication_search_snapshot", ["published_at"], name: "idx_mv_pub_search_snapshot_published_at"
   add_index "mv_publication_search_snapshot", ["published_by"], name: "idx_mv_pub_search_snapshot_published_by"
   add_index "mv_publication_search_snapshot", ["reaction_rxno"], name: "idx_mv_pub_search_snapshot_rxno"
+  add_index "mv_publication_search_snapshot", ["user_label_ids"], name: "idx_mv_pub_search_snapshot_user_label_ids", using: :gin
   add_index "mv_publication_search_snapshot", ["year_published"], name: "idx_mv_pub_search_snapshot_year"
 
+  create_view "v_publication_search_delta", sql_definition: <<-SQL
+      WITH onto_terms AS MATERIALIZED (
+           SELECT po.element_type,
+              po.element_id,
+              po.term_id,
+              min(po.label) AS label,
+              count(*) AS n
+             FROM publication_ontologies po
+            WHERE (po.published_at >= (now() - 'PT6H'::interval))
+            GROUP BY po.element_type, po.element_id, po.term_id
+          ), onto AS MATERIALIZED (
+           SELECT ot.element_type,
+              ot.element_id,
+              array_agg(DISTINCT ot.term_id) FILTER (WHERE (ot.term_id IS NOT NULL)) AS term_ids,
+              jsonb_object_agg(ot.term_id, ot.label) FILTER (WHERE (ot.term_id IS NOT NULL)) AS term_labels,
+              (sum(ot.n))::integer AS ana_count
+             FROM onto_terms ot
+            GROUP BY ot.element_type, ot.element_id
+          ), authors AS MATERIALIZED (
+           SELECT pa.element_type,
+              pa.element_id,
+              array_agg(DISTINCT (pa.author_id)::integer) AS author_ids
+             FROM publication_authors pa
+            WHERE (((pa.state)::text = 'completed'::text) AND (pa.author_id ~ '^\\d+$'::text) AND (EXISTS ( SELECT 1
+                     FROM publications p2
+                    WHERE (((p2.element_type)::text = (pa.element_type)::text) AND (p2.element_id = pa.element_id) AND (p2.deleted_at IS NULL) AND ((p2.state)::text = 'completed'::text) AND (p2.published_at >= (now() - 'PT6H'::interval))))))
+            GROUP BY pa.element_type, pa.element_id
+          ), pub_elem_roots AS MATERIALIZED (
+           SELECT pe.id
+             FROM collections pe
+            WHERE ((pe.label = 'Published Elements'::text) AND (pe.deleted_at IS NULL))
+          )
+   SELECT p.id AS publication_id,
+      p.element_type,
+      p.element_id,
+      p.published_by,
+      p.published_at,
+      (EXTRACT(year FROM p.published_at))::integer AS year_published,
+      p.doi_id,
+      COALESCE(((p.taggable_data ->> 'scheme_only'::text))::boolean, false) AS scheme_only,
+          CASE
+              WHEN ((p.element_type)::text = 'Reaction'::text) THEN r.rxno
+              ELSE NULL::character varying
+          END AS reaction_rxno,
+      m.id AS molecule_id,
+      m.iupac_name AS mol_iupac_name,
+      m.inchikey AS mol_inchikey,
+      m.inchistring AS mol_inchistring,
+      m.cano_smiles AS mol_cano_smiles,
+      m.sum_formular AS mol_sum_formular,
+      COALESCE(a.author_ids, ARRAY[]::integer[]) AS author_ids,
+      COALESCE(o.term_ids, ARRAY[]::text[]) AS ontology_term_ids,
+      COALESCE(o.term_labels, '{}'::jsonb) AS ontology_term_labels,
+      COALESCE(( SELECT array_agg(DISTINCT TRIM(BOTH FROM aff.value)) AS array_agg
+             FROM jsonb_each_text(COALESCE((p.taggable_data -> 'affiliations'::text), '{}'::jsonb)) aff(key, value)
+            WHERE (COALESCE(TRIM(BOTH FROM aff.value), ''::text) <> ''::text)), ARRAY[]::text[]) AS institution_names,
+      COALESCE(
+          CASE
+              WHEN ((p.element_type)::text = 'Sample'::text) THEN se.label
+              WHEN ((p.element_type)::text = 'Reaction'::text) THEN re.label
+              ELSE NULL::text
+          END, ''::text) AS embargo_label,
+      COALESCE(o.ana_count, 0) AS ana_count,
+      (((p.element_type)::text = 'Sample'::text) AND (EXISTS ( SELECT 1
+             FROM element_tags et
+            WHERE (((et.taggable_type)::text = 'Sample'::text) AND (et.taggable_id = p.element_id) AND (COALESCE(((et.taggable_data -> 'xvial'::text) ->> 'num'::text), ''::text) <> ''::text))))) AS molecule_archive,
+      cd.provided_by AS compound_provided_by,
+      cd.group_name AS compound_group,
+      ARRAY( SELECT (lbl.id)::integer AS id
+             FROM jsonb_array_elements_text(
+                  CASE
+                      WHEN (jsonb_typeof((p.taggable_data -> 'user_labels'::text)) = 'array'::text) THEN (p.taggable_data -> 'user_labels'::text)
+                      ELSE '[]'::jsonb
+                  END) lbl(id)
+            WHERE (lbl.id ~ '^\\d+$'::text)) AS user_label_ids
+     FROM ((((((((publications p
+       LEFT JOIN samples s ON ((((p.element_type)::text = 'Sample'::text) AND (s.id = p.element_id) AND (s.deleted_at IS NULL))))
+       LEFT JOIN molecules m ON ((((p.element_type)::text = 'Sample'::text) AND (m.id = s.molecule_id) AND (m.deleted_at IS NULL))))
+       LEFT JOIN reactions r ON ((((p.element_type)::text = 'Reaction'::text) AND (r.id = p.element_id) AND (r.deleted_at IS NULL))))
+       LEFT JOIN authors a ON ((((a.element_type)::text = (p.element_type)::text) AND (a.element_id = p.element_id))))
+       LEFT JOIN onto o ON ((((o.element_type)::text = (p.element_type)::text) AND (o.element_id = p.element_id))))
+       LEFT JOIN LATERAL ( SELECT c.label
+             FROM (collections_samples j
+               JOIN collections c ON (((c.id = j.collection_id) AND (c.deleted_at IS NULL))))
+            WHERE (((p.element_type)::text = 'Sample'::text) AND (j.sample_id = p.element_id) AND (EXISTS ( SELECT 1
+                     FROM pub_elem_roots pr
+                    WHERE ((c.ancestry)::text ~~ (('%/'::text || (pr.id)::text) || '/%'::text)))))
+            ORDER BY c."position"
+           LIMIT 1) se ON (true))
+       LEFT JOIN LATERAL ( SELECT c.label
+             FROM (collections_reactions j
+               JOIN collections c ON (((c.id = j.collection_id) AND (c.deleted_at IS NULL))))
+            WHERE (((p.element_type)::text = 'Reaction'::text) AND (j.reaction_id = p.element_id) AND (j.deleted_at IS NULL) AND (EXISTS ( SELECT 1
+                     FROM pub_elem_roots pr
+                    WHERE ((c.ancestry)::text ~~ (('%/'::text || (pr.id)::text) || '/%'::text)))))
+            ORDER BY c."position"
+           LIMIT 1) re ON (true))
+       LEFT JOIN LATERAL ( SELECT NULLIF((cod.x_data ->> 'provided_by'::text), ''::text) AS provided_by,
+              NULLIF((cod.x_data ->> 'group'::text), ''::text) AS group_name
+             FROM (element_tags et
+               JOIN compound_open_data_caches cod ON (((cod.x_data ->> 'xid'::text) = ((et.taggable_data -> 'xvial'::text) ->> 'num'::text))))
+            WHERE (((p.element_type)::text = 'Sample'::text) AND ((et.taggable_type)::text = 'Sample'::text) AND (et.taggable_id = p.element_id))
+            ORDER BY cod.x_created_at DESC NULLS LAST, cod.x_id DESC NULLS LAST, cod.id DESC
+           LIMIT 1) cd ON (true))
+    WHERE ((p.deleted_at IS NULL) AND ((p.state)::text = 'completed'::text) AND ((p.element_type)::text = ANY ((ARRAY['Sample'::character varying, 'Reaction'::character varying])::text[])) AND (p.published_at >= (now() - 'PT6H'::interval)));
+  SQL
   create_view "v_publication_search", sql_definition: <<-SQL
       SELECT mv_publication_search_snapshot.publication_id,
       mv_publication_search_snapshot.element_type,
@@ -3469,9 +3559,13 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
       mv_publication_search_snapshot.ontology_term_labels,
       mv_publication_search_snapshot.institution_names,
       mv_publication_search_snapshot.embargo_label,
-      mv_publication_search_snapshot.ana_count
+      mv_publication_search_snapshot.ana_count,
+      mv_publication_search_snapshot.molecule_archive,
+      mv_publication_search_snapshot.compound_provided_by,
+      mv_publication_search_snapshot.compound_group,
+      mv_publication_search_snapshot.user_label_ids
      FROM mv_publication_search_snapshot
-    WHERE ((mv_publication_search_snapshot.published_at IS NULL) OR (mv_publication_search_snapshot.published_at < (now() - 'PT36H'::interval)))
+    WHERE ((mv_publication_search_snapshot.published_at IS NULL) OR (mv_publication_search_snapshot.published_at < (now() - 'PT6H'::interval)))
   UNION ALL
    SELECT v_publication_search_delta.publication_id,
       v_publication_search_delta.element_type,
@@ -3493,160 +3587,11 @@ ActiveRecord::Schema.define(version: 2026_05_08_094008) do
       v_publication_search_delta.ontology_term_labels,
       v_publication_search_delta.institution_names,
       v_publication_search_delta.embargo_label,
-      v_publication_search_delta.ana_count
+      v_publication_search_delta.ana_count,
+      v_publication_search_delta.molecule_archive,
+      v_publication_search_delta.compound_provided_by,
+      v_publication_search_delta.compound_group,
+      v_publication_search_delta.user_label_ids
      FROM v_publication_search_delta;
-  SQL
-  create_view "v_molecule_archive_delta", sql_definition: <<-SQL
-      SELECT m.id AS molecule_id,
-      m.iupac_name AS mol_iupac_name,
-      m.inchikey AS mol_inchikey,
-      m.inchistring AS mol_inchistring,
-      m.cano_smiles AS mol_cano_smiles,
-      m.sum_formular AS mol_sum_formular,
-      max(p.published_at) AS max_published_at,
-      (EXTRACT(year FROM max(p.published_at)))::integer AS year_published,
-      count(DISTINCT p.id) AS publication_count,
-      array_agg(DISTINCT p.id) AS publication_ids,
-      array_agg(DISTINCT s.id) AS sample_ids,
-      array_remove(array_agg(DISTINCT p.published_by), NULL::integer) AS contributor_ids,
-      (count(DISTINCT s.id) FILTER (WHERE (EXISTS ( SELECT 1
-             FROM element_tags e
-            WHERE (((e.taggable_type)::text = 'Sample'::text) AND (e.taggable_id = s.id) AND ((e.taggable_data -> 'xvial'::text) IS NOT NULL) AND (((e.taggable_data -> 'xvial'::text) ->> 'num'::text) <> ''::text))))))::integer AS xvial_count,
-      ( SELECT (cod.x_data ->> 'provided_by'::text)
-             FROM (element_tags et
-               JOIN compound_open_data_locals cod ON (((cod.x_data ->> 'xid'::text) = ((et.taggable_data -> 'xvial'::text) ->> 'num'::text))))
-            WHERE (((et.taggable_type)::text = 'Sample'::text) AND (et.taggable_id IN ( SELECT s2.id
-                     FROM samples s2
-                    WHERE ((s2.molecule_id = m.id) AND (s2.deleted_at IS NULL)))) AND (COALESCE((cod.x_data ->> 'provided_by'::text), ''::text) <> ''::text))
-           LIMIT 1) AS provider,
-      ( SELECT (cod.x_data ->> 'group'::text)
-             FROM (element_tags et
-               JOIN compound_open_data_locals cod ON (((cod.x_data ->> 'xid'::text) = ((et.taggable_data -> 'xvial'::text) ->> 'num'::text))))
-            WHERE (((et.taggable_type)::text = 'Sample'::text) AND (et.taggable_id IN ( SELECT s2.id
-                     FROM samples s2
-                    WHERE ((s2.molecule_id = m.id) AND (s2.deleted_at IS NULL)))) AND (COALESCE((cod.x_data ->> 'group'::text), ''::text) <> ''::text))
-           LIMIT 1) AS group_label,
-      (EXISTS ( SELECT 1
-             FROM publication_ontologies po
-            WHERE (((po.element_type)::text = 'Sample'::text) AND (po.element_id IN ( SELECT s3.id
-                     FROM samples s3
-                    WHERE ((s3.molecule_id = m.id) AND (s3.deleted_at IS NULL))))))) AS has_analyses,
-      ( SELECT c.label
-             FROM (collections_samples j
-               JOIN collections c ON (((c.id = j.collection_id) AND (c.deleted_at IS NULL))))
-            WHERE ((j.sample_id IN ( SELECT s4.id
-                     FROM samples s4
-                    WHERE ((s4.molecule_id = m.id) AND (s4.deleted_at IS NULL)))) AND (EXISTS ( SELECT 1
-                     FROM collections pe
-                    WHERE ((pe.label = 'Published Elements'::text) AND (pe.deleted_at IS NULL) AND ((c.ancestry)::text ~~ (('%/'::text || (pe.id)::text) || '/%'::text))))))
-            ORDER BY c."position"
-           LIMIT 1) AS embargo_label
-     FROM ((molecules m
-       JOIN samples s ON (((s.molecule_id = m.id) AND (s.deleted_at IS NULL))))
-       JOIN publications p ON ((((p.element_type)::text = 'Sample'::text) AND (p.element_id = s.id) AND (p.deleted_at IS NULL) AND ((p.state)::text = 'completed'::text))))
-    WHERE (m.deleted_at IS NULL)
-    GROUP BY m.id
-   HAVING (max(p.published_at) >= (now() - 'PT36H'::interval));
-  SQL
-  create_view "mv_molecule_archive_snapshot", materialized: true, sql_definition: <<-SQL
-      SELECT m.id AS molecule_id,
-      m.iupac_name AS mol_iupac_name,
-      m.inchikey AS mol_inchikey,
-      m.inchistring AS mol_inchistring,
-      m.cano_smiles AS mol_cano_smiles,
-      m.sum_formular AS mol_sum_formular,
-      max(p.published_at) AS max_published_at,
-      (EXTRACT(year FROM max(p.published_at)))::integer AS year_published,
-      count(DISTINCT p.id) AS publication_count,
-      array_agg(DISTINCT p.id) AS publication_ids,
-      array_agg(DISTINCT s.id) AS sample_ids,
-      array_remove(array_agg(DISTINCT p.published_by), NULL::integer) AS contributor_ids,
-      (count(DISTINCT s.id) FILTER (WHERE (EXISTS ( SELECT 1
-             FROM element_tags e
-            WHERE (((e.taggable_type)::text = 'Sample'::text) AND (e.taggable_id = s.id) AND ((e.taggable_data -> 'xvial'::text) IS NOT NULL) AND (((e.taggable_data -> 'xvial'::text) ->> 'num'::text) <> ''::text))))))::integer AS xvial_count,
-      ( SELECT (cod.x_data ->> 'provided_by'::text)
-             FROM (element_tags et
-               JOIN compound_open_data_locals cod ON (((cod.x_data ->> 'xid'::text) = ((et.taggable_data -> 'xvial'::text) ->> 'num'::text))))
-            WHERE (((et.taggable_type)::text = 'Sample'::text) AND (et.taggable_id IN ( SELECT s2.id
-                     FROM samples s2
-                    WHERE ((s2.molecule_id = m.id) AND (s2.deleted_at IS NULL)))) AND (COALESCE((cod.x_data ->> 'provided_by'::text), ''::text) <> ''::text))
-           LIMIT 1) AS provider,
-      ( SELECT (cod.x_data ->> 'group'::text)
-             FROM (element_tags et
-               JOIN compound_open_data_locals cod ON (((cod.x_data ->> 'xid'::text) = ((et.taggable_data -> 'xvial'::text) ->> 'num'::text))))
-            WHERE (((et.taggable_type)::text = 'Sample'::text) AND (et.taggable_id IN ( SELECT s2.id
-                     FROM samples s2
-                    WHERE ((s2.molecule_id = m.id) AND (s2.deleted_at IS NULL)))) AND (COALESCE((cod.x_data ->> 'group'::text), ''::text) <> ''::text))
-           LIMIT 1) AS group_label,
-      (EXISTS ( SELECT 1
-             FROM publication_ontologies po
-            WHERE (((po.element_type)::text = 'Sample'::text) AND (po.element_id IN ( SELECT s3.id
-                     FROM samples s3
-                    WHERE ((s3.molecule_id = m.id) AND (s3.deleted_at IS NULL))))))) AS has_analyses,
-      ( SELECT c.label
-             FROM (collections_samples j
-               JOIN collections c ON (((c.id = j.collection_id) AND (c.deleted_at IS NULL))))
-            WHERE ((j.sample_id IN ( SELECT s4.id
-                     FROM samples s4
-                    WHERE ((s4.molecule_id = m.id) AND (s4.deleted_at IS NULL)))) AND (EXISTS ( SELECT 1
-                     FROM collections pe
-                    WHERE ((pe.label = 'Published Elements'::text) AND (pe.deleted_at IS NULL) AND ((c.ancestry)::text ~~ (('%/'::text || (pe.id)::text) || '/%'::text))))))
-            ORDER BY c."position"
-           LIMIT 1) AS embargo_label
-     FROM ((molecules m
-       JOIN samples s ON (((s.molecule_id = m.id) AND (s.deleted_at IS NULL))))
-       JOIN publications p ON ((((p.element_type)::text = 'Sample'::text) AND (p.element_id = s.id) AND (p.deleted_at IS NULL) AND ((p.state)::text = 'completed'::text))))
-    WHERE (m.deleted_at IS NULL)
-    GROUP BY m.id;
-  SQL
-  add_index "mv_molecule_archive_snapshot", ["embargo_label"], name: "idx_mv_mol_archive_snapshot_embargo"
-  add_index "mv_molecule_archive_snapshot", ["group_label"], name: "idx_mv_mol_archive_snapshot_group"
-  add_index "mv_molecule_archive_snapshot", ["has_analyses"], name: "idx_mv_mol_archive_snapshot_has_analyses"
-  add_index "mv_molecule_archive_snapshot", ["max_published_at"], name: "idx_mv_mol_archive_snapshot_max_published_at"
-  add_index "mv_molecule_archive_snapshot", ["molecule_id"], name: "idx_mv_mol_archive_snapshot_molecule_id", unique: true
-  add_index "mv_molecule_archive_snapshot", ["provider"], name: "idx_mv_mol_archive_snapshot_provider"
-  add_index "mv_molecule_archive_snapshot", ["year_published"], name: "idx_mv_mol_archive_snapshot_year"
-
-  create_view "v_molecule_archive", sql_definition: <<-SQL
-      SELECT snap.molecule_id,
-      snap.mol_iupac_name,
-      snap.mol_inchikey,
-      snap.mol_inchistring,
-      snap.mol_cano_smiles,
-      snap.mol_sum_formular,
-      snap.max_published_at,
-      snap.year_published,
-      snap.publication_count,
-      snap.publication_ids,
-      snap.sample_ids,
-      snap.contributor_ids,
-      snap.xvial_count,
-      snap.provider,
-      snap.group_label,
-      snap.has_analyses,
-      snap.embargo_label
-     FROM mv_molecule_archive_snapshot snap
-    WHERE (NOT (EXISTS ( SELECT 1
-             FROM v_molecule_archive_delta d
-            WHERE (d.molecule_id = snap.molecule_id))))
-  UNION ALL
-   SELECT v_molecule_archive_delta.molecule_id,
-      v_molecule_archive_delta.mol_iupac_name,
-      v_molecule_archive_delta.mol_inchikey,
-      v_molecule_archive_delta.mol_inchistring,
-      v_molecule_archive_delta.mol_cano_smiles,
-      v_molecule_archive_delta.mol_sum_formular,
-      v_molecule_archive_delta.max_published_at,
-      v_molecule_archive_delta.year_published,
-      v_molecule_archive_delta.publication_count,
-      v_molecule_archive_delta.publication_ids,
-      v_molecule_archive_delta.sample_ids,
-      v_molecule_archive_delta.contributor_ids,
-      v_molecule_archive_delta.xvial_count,
-      v_molecule_archive_delta.provider,
-      v_molecule_archive_delta.group_label,
-      v_molecule_archive_delta.has_analyses,
-      v_molecule_archive_delta.embargo_label
-     FROM v_molecule_archive_delta;
   SQL
 end

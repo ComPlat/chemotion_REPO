@@ -84,18 +84,21 @@ module Export
             uploaded_file = attachment.attachment
             next unless uploaded_file.exists?
 
-            attachment_path = dir_path.join("#{attachment.identifier}#{File.extname(attachment.filename)}")
-            zipping.put_next_entry attachment_path.to_s
-            uploaded_file.stream(zipping)
-            description += "#{attachment.checksum} #{attachment_path}\n"
-            next unless attachment.annotated_image?
-
-            annotation = attachment.attachment(:annotation)
-            zipping.put_next_entry "#{attachment_path}_annotation"
-            annotation.stream(zipping)
-          ensure
-            uploaded_file.to_io.close if uploaded_file.respond_to?(:to_io)
-            annotation.to_io.close if annotation.respond_to?(:to_io)
+            annotation = nil
+            begin
+              attachment_path = dir_path.join("#{attachment.identifier}#{File.extname(attachment.filename)}")
+              zipping.put_next_entry attachment_path.to_s
+              uploaded_file.stream(zipping)
+              description += "#{attachment.checksum} #{attachment_path}\n"
+              if attachment.annotated_image?
+                annotation = attachment.attachment(:annotation)
+                zipping.put_next_entry "#{attachment_path}_annotation"
+                annotation.stream(zipping)
+              end
+            ensure
+              close_uploaded_file(uploaded_file)
+              close_uploaded_file(annotation)
+            end
           end
           # write all the images into an images directory
           @images.each do |file_path|
@@ -157,6 +160,15 @@ module Export
     end
 
     private
+
+    # Releases an attachment io without ever aborting the export. Shrine only
+    # closes an io it has already opened, so an attachment that was skipped or
+    # whose file is missing from storage is a no-op instead of a FileNotFound.
+    def close_uploaded_file(uploaded_file)
+      uploaded_file&.close
+    rescue StandardError => e
+      Rails.logger.error "Export: closing attachment failed, #{e.class}: #{e.message}"
+    end
 
     def fetch_sequence_based_macromolecule_samples(collection)
       # get sbmm samples in order of ancestry, but with empty ancestry first
@@ -716,9 +728,10 @@ module Export
       return unless element.respond_to?(:publication)
 
       publication = element.publication
-      return unless publication&.doi
+      # A scheme-only reaction's reserved DOI is never registered, so there is nothing to cite.
+      return unless publication&.public_doi
 
-      full_doi = publication.doi.full_doi
+      full_doi = publication.public_doi.full_doi
       return if full_doi.blank?
 
       # Find or create a literature record for this publication DOI
@@ -777,7 +790,11 @@ module Export
     # Prefers DataCite::LiteraturePaser (resolves the DOI to its canonical
     # BibTeX record) and falls back to local taggable_data if the DOI is
     # unreachable or not yet resolvable.
+    # A DOI is only registered once the publication is published, so anything
+    # still under review is built from taggable_data without hitting doi.org.
     def build_publication_bibtex(publication, full_doi)
+      return build_publication_bibtex_from_tag(publication, full_doi) if doi_unresolvable_yet?(publication)
+
       entry = DataCite::LiteraturePaser.get_metadata(nil, full_doi, publication.id)
       return entry.to_s if entry.is_a?(BibTeX::Entry)
 
@@ -786,6 +803,14 @@ module Export
       Rails.logger.error ["build_publication_bibtex failed for DOI: #{full_doi}", e.message,
                           *e.backtrace].join($INPUT_RECORD_SEPARATOR)
       build_publication_bibtex_from_tag(publication, full_doi)
+    end
+
+    # A DOI does not resolve the moment it is minted -- registration takes a while to reach the
+    # handle system -- so during the publishing run every lookup is a guaranteed 404 that still
+    # costs a round trip (5s connect, 10s read) and logs an error per publication. Give it a day
+    # before asking doi.org; a later export picks the canonical record up.
+    def doi_unresolvable_yet?(publication)
+      publication.published_at.blank? || publication.published_at > 24.hours.ago
     end
 
     # Fallback BibTeX generator using only local publication metadata.

@@ -112,7 +112,7 @@ class ExternalToken < ApplicationRecord
       )
       access_token
     else
-      raise "Failed to refresh NMRXiv token: #{result[:error]}"
+      raise "Failed to refresh nmrXiv token: #{result[:error]}"
     end
   end
 end

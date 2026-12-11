@@ -20,6 +20,22 @@ const rmRefreshed = (analysis) => {
   return coreAnalysis;
 };
 
+// The spectra editor hands `descriptions` straight to Quill 1.x, whose
+// applyDelta reads `op.retain || op.delete || op.insert.length || 1` — it
+// dereferences `insert` before checking that it exists, so a single op without
+// a usable insert/retain/delete throws inside ReactQuill's componentDidMount
+// and takes the whole editor down. Mirror that expression here and drop any op
+// it cannot survive; an empty string is a valid Quill value, a broken delta is not.
+const isSafeQuillOp = (op) => (
+  !!op && typeof op === 'object' && !!(op.retain || op.delete || op.insert != null)
+);
+
+const sanitizeQuillOps = (ops) => {
+  if (!Array.isArray(ops)) return '';
+  const safeOps = ops.filter(isSafeQuillOp);
+  return safeOps.length > 0 ? safeOps : '';
+};
+
 const layoutsWillShowMulti = [
   FN.LIST_LAYOUT.CYCLIC_VOLTAMMETRY,
   FN.LIST_LAYOUT.SEC,
@@ -194,17 +210,18 @@ class ViewSpectra extends React.Component {
   getQDescVal() {
     const { sample } = this.props;
     const { spcInfos, spcIdx } = this.state;
-    if (!spcInfos || spcInfos.length === 0) return null;
+    if (!spcInfos || spcInfos.length === 0) return '';
     const sis = spcInfos.filter(x => x.idx === spcIdx);
     const si = sis.length > 0 ? sis[0] : spcInfos[0];
-    if (!si) return null;
+    if (!si) return '';
 
-    const containers = sample.analysesContainers() || [];
+    const containers = (sample && sample.analysesContainers && sample.analysesContainers()) || [];
     const ae = containers.find(c => c.id === si.idAe);
     const ai = ae && (ae.children || []).find(c => c.id === si.idAi);
-    return ai && ai.extended_metadata && ai.extended_metadata.content
+    const ops = ai && ai.extended_metadata && ai.extended_metadata.content
       ? ai.extended_metadata.content.ops
       : null;
+    return sanitizeQuillOps(ops);
   }
 
   formatPks({

@@ -26,14 +26,14 @@ import PublicActions from 'src/repo/actions/PublicActions';
 import PublicAnchor from 'src/repo/chemrepo/PublicAnchor';
 import PublicSample from 'src/repo/chemrepo/PublicSample';
 import PublicCommentModal from 'src/repo/chemrepo/PublicCommentModal';
+import RepoRegenerateThumbnailsBtn from 'src/repo/chemrepo/common/RepoRegenerateThumbnailsBtn';
 import RepoSegment from 'src/repo/repoHome/RepoSegment';
 import Sample from 'src/models/Sample';
 import UserCommentModal from 'src/repo/chemrepo/UserCommentModal';
 import PublicLabels from 'src/repo/chemrepo/PublicLabels';
 import { ExtIcon, ExtInfo } from 'src/repo/chemrepo/ExtIcon';
-import NMRiumDisplayer from 'src/components/nmriumWrapper/NMRiumDisplayer';
-import ViewSpectra from 'src/apps/mydb/elements/details/ViewSpectra';
 import AnalysisRenderer from 'src/repo/chemrepo/analysis/AnalysisRenderer';
+import MixtureComponents from 'src/repo/chemrepo/MixtureComponents';
 
 import NewVersionModal from 'src/repo/chemrepo/NewVersionModal';
 import VersionDropdown from 'src/repo/chemrepo/VersionDropdown';
@@ -137,6 +137,10 @@ export default class RepoSample extends Component {
       isReviewer,
       isPublisher,
       element,
+      canComment,
+      handleCommentBtn,
+      review,
+      review_info: reviewInfo,
     } = this.props;
     const { xvialCom } = element || {};
     const { expandSA, repoVersioning } = this.state;
@@ -221,6 +225,14 @@ export default class RepoSample extends Component {
               pageType="molecules"
               pageId={sample.molecule_id}
             />
+            {/* Under review, the button bar of RepoSampleDetails has it. */}
+            {isReviewer && isPublished && (
+              <RepoRegenerateThumbnailsBtn
+                compact
+                elementType="Sample"
+                elementId={sample.id}
+              />
+            )}
             &nbsp;
             <UserCommentModal
               isPublished={isPublished}
@@ -287,6 +299,13 @@ export default class RepoSample extends Component {
           handleMaterialLink={this.handleMaterialLink}
         />
         <br />
+        <MixtureComponents
+          components={sample.components}
+          canComment={canComment}
+          handleCommentBtn={handleCommentBtn}
+          review={review}
+          review_info={reviewInfo}
+        />
         <div ref={this.materialRef}>
           <MAPanel
             compNum={sample.comp_num}
@@ -348,18 +367,9 @@ export default class RepoSample extends Component {
             </Card.Body>
           </Collapse>
         </Card>
-        <NMRiumDisplayer
-          sample={new Sample(sample)}
-          handleSampleChanged={() => {}}
-          handleSubmit={() => {}}
-          readOnly
-        />
-        <ViewSpectra
-          sample={new Sample(sample)}
-          handleSampleChanged={() => {}}
-          handleSubmit={() => {}}
-          isPublic
-        />
+        {/* No ViewSpectra/NMRiumDisplayer here: they answer a single global
+            open event, so one pair per published version opened one editor per
+            version. RepoSampleDetails mounts one pair for all of them. */}
       </div>
     );
   }
@@ -375,6 +385,8 @@ RepoSample.propTypes = {
   isLogin: PropTypes.bool,
   isReviewer: PropTypes.bool,
   isPublisher: PropTypes.bool,
+  review: PropTypes.object,
+  review_info: PropTypes.object,
 };
 
 RepoSample.defaultProps = {
@@ -383,4 +395,6 @@ RepoSample.defaultProps = {
   isReviewer: false,
   isPublisher: false,
   handleCommentBtn: () => {},
+  review: {},
+  review_info: {},
 };

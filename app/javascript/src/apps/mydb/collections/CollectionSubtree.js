@@ -7,6 +7,7 @@ import UIStore from 'src/stores/alt/stores/UIStore';
 import ElementStore from 'src/stores/alt/stores/ElementStore';
 import CollectionStore from 'src/stores/alt/stores/CollectionStore';
 import CollectionActions from 'src/stores/alt/actions/CollectionActions';
+import CollectionsFetcher from 'src/fetchers/CollectionsFetcher';
 import UserInfosTooltip from 'src/apps/mydb/collections/UserInfosTooltip';
 import ChevronIcon from 'src/components/common/ChevronIcon';
 import { collectionShow, scollectionShow } from 'src/utilities/routesUtils';
@@ -44,7 +45,8 @@ export default class CollectionSubtree extends React.Component {
 
     this.state = {
       selected: false,
-      visible: false
+      visible: false,
+      lazyChildren: null
     };
 
     this.onChange = this.onChange.bind(this);
@@ -56,6 +58,10 @@ export default class CollectionSubtree extends React.Component {
   componentDidMount() {
     this.onChange(UIStore.getState());
     UIStore.listen(this.onChange);
+  }
+
+  componentDidUpdate(prevProps, prevState) {
+    if (this.state.visible && !prevState.visible) this.fetchChildren();
   }
 
   componentWillUnmount() {
@@ -141,6 +147,21 @@ export default class CollectionSubtree extends React.Component {
     return '';
   }
 
+  fetchChildren() {
+    const { root } = this.props;
+    if (root.children || this.state.lazyChildren || this.fetching || !root.children_count) return;
+
+    this.fetching = true;
+    CollectionsFetcher.fetchChildren(root.id)
+      .then((lazyChildren) => this.setState({ lazyChildren }))
+      .catch(() => { this.fetching = false; });
+  }
+
+  childNodes() {
+    const { root } = this.props;
+    return root.children || this.state.lazyChildren || [];
+  }
+
   toggleExpansion(e) {
     e.stopPropagation();
     const { root } = this.props;
@@ -154,7 +175,7 @@ export default class CollectionSubtree extends React.Component {
     } else {
       const descendantIds = root.descendant_ids
         ? root.descendant_ids
-        : root.children.map((s) => s.id);
+        : this.childNodes().map((s) => s.id);
       descendantIds.push(root.id);
       visibleRootsIds = visibleRootsIds.filter((x) => descendantIds.indexOf(x) === -1);
     }
@@ -168,7 +189,7 @@ export default class CollectionSubtree extends React.Component {
     const { root, isRemote, level } = this.props;
     const { visible, selected } = this.state;
     const sharedUsers = root.sync_collections_users;
-    const children = root.children || [];
+    const children = this.childNodes();
 
     return (
       <div key={root.id}>
@@ -178,7 +199,7 @@ export default class CollectionSubtree extends React.Component {
           onClick={this.handleClick}
           style={{ paddingLeft: `${(level - 0.5) * 12}px` }}
         >
-          {children.length > 0 ? (
+          {children.length > 0 || root.children_count > 0 ? (
             <ChevronIcon
               direction={visible ? 'down' : 'right'}
               onClick={this.toggleExpansion}

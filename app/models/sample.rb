@@ -419,7 +419,7 @@ class Sample < ApplicationRecord
   # rubocop:disable Metrics/PerceivedComplexity
   # rubocop:disable Style/MethodDefParentheses
   # rubocop:disable Style/OptionalBooleanParameter
-  def create_subsample user, collection_ids, copy_ea = false, type = nil
+  def create_subsample user, collection_ids, copy_ea = false, type = nil, copy_components: true
     subsample = dup
     subsample.xref['inventory_label'] = nil
     subsample.skip_inventory_label_update = true
@@ -454,7 +454,10 @@ class Sample < ApplicationRecord
     subsample.container = Container.create_root_container
     subsample.save!
 
-    create_components_for_mixture_subsample(subsample)
+    # Callers that reconcile the subsample's components from a client payload
+    # (e.g. the reaction editor) pass copy_components: false so we don't insert
+    # parent-copied rows that the payload would then duplicate.
+    create_components_for_mixture_subsample(subsample) if copy_components
     create_chemical_entry_for_subsample(id, subsample.id, type) unless type.nil?
 
     subsample
@@ -646,6 +649,42 @@ class Sample < ApplicationRecord
     convert_amount_to_mol(amount_value, unit)
   end
 
+  def mixture?
+    sample_type == SAMPLE_TYPE_MIXTURE
+  end
+
+  # The component flagged as reference in a mixture; nil for any other sample type.
+  def reference_component
+    return nil unless mixture?
+
+    boolean = ActiveModel::Type::Boolean.new
+    components.detect { |component| boolean.cast(component_props(component)[:reference]) }
+  end
+
+  # Moles of a mixture, mirroring the frontend `calculateMixtureAmountMol`: the mixture's
+  # total mass divided by the reference component's relative molecular weight. The mixture's
+  # own molecule is only a placeholder, so `amount_mmol` would use the wrong molecular weight.
+  # Returns nil when the mixture carries nothing usable, so callers fall back to `amount_mmol`
+  # rather than silently treating an unknown amount as zero.
+  def mixture_amount_mmol(type = 'target')
+    component = reference_component
+    return nil if component.nil?
+
+    # An amount already stored in mol needs no conversion. Anything but g/mg would go through
+    # `convert_to_gram`, which has no mixture branch and would use the placeholder molecule's
+    # weight -- the very thing this method exists to avoid. See issue #429.
+    unit = self["#{type}_amount_unit"]
+    return (self["#{type}_amount_value"] || 0.0) * 1000 if unit == 'mol'
+    return nil unless %w[g mg].include?(unit)
+
+    props = component_props(component)
+    relative_mw = props[:relative_molecular_weight].to_f
+    return amount_g(type) / relative_mw * 1000 if relative_mw.positive?
+
+    component_mol = props[:amount_mol].to_f
+    component_mol.positive? ? component_mol * 1000 : nil
+  end
+
   def update_inventory_label(inventory_label, collection_id = nil)
     return if collection_id.blank? || skip_inventory_label_update
     return unless (inventory = Inventory.by_collection_id(collection_id).first)
@@ -706,6 +745,16 @@ class Sample < ApplicationRecord
 
   private
 
+  # component_properties is plain jsonb: string keys once it has round-tripped through the
+  # database, but whatever the caller assigned while the component is still in memory. Read it
+  # through indifferent access so a symbol-keyed component is not silently skipped -- that would
+  # fall back to the placeholder molecule's weight and yield a quietly wrong number rather than
+  # an error.
+  def component_props(component)
+    props = component.component_properties
+    (props.is_a?(Hash) ? props : {}).with_indifferent_access
+  end
+
   def has_collections
     errors.add(:base, 'must have least one collection') if collections_samples.blank?
   end
@@ -756,15 +805,11 @@ class Sample < ApplicationRecord
     sh_label = self['short_label']
     return if /solvents?|reactants?/.match?(sh_label)
     return if short_label && !short_label_changed?
+    return if sh_label.present? && sh_label != 'NEW SAMPLE' && Sample.find_by(short_label: sh_label).nil?
 
-    if sh_label && (Sample.find_by(short_label: sh_label) || sh_label.eql?('NEW SAMPLE'))
-      if parent && (parent_label = parent.short_label) !~ /solvents?|reactants?/
-        self.short_label = "#{parent_label}-#{parent.children.count.to_i.succ}"
-      elsif creator && creator.counters['samples']
-        abbr = creator.name_abbreviation
-        self.short_label = "#{abbr}-#{creator.counters['samples'].to_i.succ}"
-      end
-    elsif !sh_label && creator && creator.counters['samples']
+    if parent && (parent_label = parent.short_label) !~ /solvents?|reactants?/
+      self.short_label = "#{parent_label}-#{parent.children.count.to_i.succ}"
+    elsif creator && creator.counters['samples']
       abbr = creator.name_abbreviation
       self.short_label = "#{abbr}-#{creator.counters['samples'].to_i.succ}"
     end

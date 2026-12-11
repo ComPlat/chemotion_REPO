@@ -289,9 +289,6 @@ export default class RepoNewsEditor extends Component {
 
   coverImage() {
     const { news } = this.state;
-    const imageUrl = news?.cover_image
-      ? `/newsroom/${news.cover_image}`
-      : '/images/repo/news_cover.png';
 
     return (
       <div className="bbce-cover">
@@ -301,7 +298,14 @@ export default class RepoNewsEditor extends Component {
           onDrop={(files) => this.handleFileDrop(files)}
           className="bbce-dropzone"
         >
-          <img src={imageUrl} alt="" />
+          {news?.cover_image ? (
+            <img src={`/newsroom/${news.cover_image}`} alt="" />
+          ) : (
+            <span className="bbce-dropzone-empty">
+              <i className="fa fa-picture-o" />
+              No cover image
+            </span>
+          )}
         </Dropzone>
       </div>
     );

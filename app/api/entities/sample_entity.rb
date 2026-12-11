@@ -95,6 +95,15 @@ module Entities
 
     private
 
+    # A product of a scheme-only reaction shares its unregistered DOI status (Publication#public_doi).
+    def doi
+      object.doi unless object.publication&.scheme_only
+    end
+
+    def publication
+      object.publication&.public_record(viewer: options[:current_user] || options[:policy].try(:user))
+    end
+
     def _contains_residues
       object.residues.any?
     end

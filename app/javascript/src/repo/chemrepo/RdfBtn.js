@@ -35,7 +35,7 @@ const RdfBtn = ({
         size="xsm"
         variant={buttonStyle}
         onClick={handleOpenModal}
-        title="View and download RDF data in different formats"
+        title="View and download RDF and ChemDCAT-AP metadata in different formats"
       >
         {buttonText}
       </Button>
@@ -43,12 +43,12 @@ const RdfBtn = ({
       <Modal show={showModal} onHide={handleCloseModal} size="lg">
         <Modal.Header closeButton>
           <Modal.Title>
-            RDF Data for {mapping[type][0]} {mapping[type][1]}
+            Linked Data for {mapping[type][0]} {mapping[type][1]}
             {info.pid}
           </Modal.Title>
         </Modal.Header>
         <Modal.Body>
-          <RdfDataViewer type={type} id={id} />
+          <RdfDataViewer type={type} id={id} pid={info.pid} />
         </Modal.Body>
         <Modal.Footer>
           <Button onClick={handleCloseModal}>Close</Button>

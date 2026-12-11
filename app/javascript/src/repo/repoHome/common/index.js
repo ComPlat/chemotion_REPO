@@ -1,7 +1,9 @@
 export { ClipboardCopyLink, ClipboardCopyBtn } from 'src/repo/repoHome/common/clipboard';
 export { CollectionLabel, CollectionDesc } from 'src/repo/repoHome/common/collection';
 export { DownloadMetadataBtn, DownloadJsonBtn, DownloadZipBtn, DownloadDOICsv } from 'src/repo/repoHome/common/downloads';
-export { EmbargoCom, PublishTypeAs } from 'src/repo/repoHome/common/embargo';
+export {
+  EmbargoCom, PublishTypeAs, LICENSE_OPTIONS,
+} from 'src/repo/repoHome/common/embargo';
 export { OrcidIcon, RorLink, AuthorList, ContributorInfo, AffiliationList } from 'src/repo/repoHome/common/people';
 export { ElementIcon, AnalysesTypeJoinLabel, MoleculeInfo, SidToPubChem, ChemotionId } from 'src/repo/repoHome/common/molecule';
 export { CalcDuration, ToggleIndicator, ReactionRinChiKey, ReactionSchemeOnlyInfo, ReactionInfo } from 'src/repo/repoHome/common/reaction';
@@ -13,7 +15,6 @@ export {
   EditorTips,
   IconToMyDB,
   ChecklistPanel,
-  ElAspect,
   ClosePanel,
   CommentBtn,
   Doi,

@@ -9,6 +9,7 @@ import { DragDropItemTypes } from 'src/utilities/DndConst';
 import Dropzone from 'react-dropzone';
 import { v4 as uuid } from 'uuid';
 
+import DocumentHelper from 'src/utilities/DocumentHelper';
 import { unitSystems } from 'src/components/staticDropdownOptions/units';
 import { capitalizeWords } from 'src/utilities/textHelper';
 
@@ -589,10 +590,14 @@ function submitAsForm({
     formData.append(makeKey(key), val);
   });
 
+  // These posts go to Rails controllers, which verify the CSRF token. The forms
+  // are submitted from here rather than natively, so a hidden authenticity_token
+  // field in the JSX never reaches the server -- the token has to be sent here.
   return fetch(url, {
     method,
     body: formData,
-    credentials: 'same-origin'
+    credentials: 'same-origin',
+    headers: { 'X-CSRF-Token': DocumentHelper.getMetaContent('csrf-token') }
   });
 }
 

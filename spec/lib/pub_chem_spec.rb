@@ -19,6 +19,35 @@ RSpec.describe 'PubChem' do
     end
   end
 
+  describe '.get_records_from_inchikeys' do
+    # PubChem.http_s is http:// under test and https:// elsewhere, so the scheme
+    # has to come from the code rather than being spelled out here.
+    let(:expected_url) do
+      "#{PubChem.http_s}#{PubChem::PUBCHEM_HOST}/rest/pug/compound/inchikey/record/JSON"
+    end
+
+    it 'returns the response body on a successful request' do
+      expected_body = '{"PC_Compounds": []}'
+      allow(HTTParty).to(
+        receive(:post).with(expected_url, anything)
+                      .and_return(instance_double(HTTParty::Response, success?: true, body: expected_body)),
+      )
+
+      result = PubChem.get_records_from_inchikeys(['ABCDEFGHIJKLMN-OPQRSTUVWX-Y'])
+      expect(result).to eq expected_body
+    end
+
+    it 'returns nil instead of raising when PubChem responds with a non-JSON error page' do
+      allow(HTTParty).to(
+        receive(:post).with(expected_url, anything)
+                      .and_return(instance_double(HTTParty::Response, success?: false, body: '<html><head></head></html>')),
+      )
+
+      result = PubChem.get_records_from_inchikeys(['ABCDEFGHIJKLMN-OPQRSTUVWX-Y'])
+      expect(result).to be_nil
+    end
+  end
+
   describe '.get_cas_from_cid' do
     it 'builds the correct URL' do
       expected_url = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound/123456/XML?heading=CAS'

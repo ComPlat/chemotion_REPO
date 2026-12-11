@@ -9,6 +9,8 @@ module Chemotion
     # because they are reached by anonymous / machine-to-machine callers.
     PUBLIC_URLS = [
       '/api/v1/labimotion_hub/',
+      '/api/v1/labimotion_doi/public/',
+      '/api/v1/labimotion_template_browse/',
       '/api/v1/gate/receiving_chunk',
       '/api/v1/gate/receiving_zip',
       '/api/v1/gate/received',
@@ -16,7 +18,6 @@ module Chemotion
       '/api/v1/suggestion',
       '/api/v1/external_tokens/nmrxiv/callback/',
       '/api/v1/repo_search/',
-      '/api/v1/repo_compound_search/',
     ].freeze
 
     # List of element types the Chemotion Repository exposes. Upstream ELN
@@ -41,11 +42,12 @@ module Chemotion
     mount Chemotion::CollaborationAPI
     mount Chemotion::PublicRepoAPI
     mount Chemotion::RepoSearchAPI
-    mount Chemotion::RepoCompoundSearchAPI
     mount Chemotion::PublicDownloadAPI
     mount Chemotion::CrossrefAPI
     mount Chemotion::AiServicesAPI
     mount Chemotion::TemplateSubmissionAPI
     mount Chemotion::MoleculeRepoAPI
+    mount Chemotion::LabimotionTemplateCommentAPI
+    mount Chemotion::RepoAdminAPI
   end
 end

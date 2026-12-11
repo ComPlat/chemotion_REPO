@@ -119,7 +119,7 @@ module Repo
     rescue JSON::ParserError
       { success: false, error: 'Invalid JSON response' }
     rescue StandardError => e
-      nmrxiv_logger.error "NMRXiv API Error: #{e.message}"
+      nmrxiv_logger.error "nmrXiv API Error: #{e.message}"
       nmrxiv_logger.error(e.backtrace.join("\n"))
       { success: false, error: e.message }
     end

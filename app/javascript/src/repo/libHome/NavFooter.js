@@ -19,6 +19,12 @@ function NavFooter() {
     },
     { key: 'imprint', label: 'Imprint', path: '/home/imprint', eventKey: '26' },
     { key: 'privacy', label: 'Privacy', path: '/home/privacy', eventKey: '27' },
+    {
+      key: 'accessibility',
+      label: 'Accessibility',
+      path: '/home/accessibility',
+      eventKey: '28',
+    },
   ];
 
   const handleNavigation = path => {

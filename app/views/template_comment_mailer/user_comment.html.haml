@@ -1,0 +1,13 @@
+%p #{ENV['PUBLISH_MODE'] == 'staging' ? 'TESTING MODE' : ''}
+%p Dear LabIMotion admin / template owner,
+%p Chemotion User [#{@sender.name}] (#{@sender.email}) has left a comment on a template:
+%p Type: #{@type.capitalize}
+%p Template: #{@template.label}
+- if @version
+  %p Version: #{@version}
+%p Identifier: #{@template.identifier || @template.uuid}
+%br
+= simple_format(h(@comment))
+%br
+%p See it at:
+%a{ href: @hub_url } #{@hub_url}

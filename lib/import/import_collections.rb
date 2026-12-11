@@ -9,11 +9,13 @@ module Import
   class ImportCollections # rubocop:disable Metrics/ClassLength
     attr_reader :log_file_path
 
-    # Labels of collections created in this import (from import_collections or gate).
+    # Labels of the collections this import wrote into, used for the "import
+    # finished" notification. Every uuid in the zip maps to the same collection,
+    # so de-duplicate rather than repeating one label per entry.
     def created_collection_labels
       return [] unless @instances.key?('Collection')
 
-      @instances['Collection'].values.map(&:label).compact.sort
+      @instances['Collection'].values.map(&:label).compact.uniq.sort
     end
 
     # rubocop:disable Style/OptionalBooleanParameter , Metrics/ParameterLists
@@ -25,6 +27,7 @@ module Import
       @data = nil
       @instances = {}
       @attachments = []
+      @reactions_without_svg = []
       @col_id = col_id
       @col_all = Collection.get_all_collection_for_user(current_user_id)
       @tmp_dir = Dir.mktmpdir
@@ -57,6 +60,12 @@ module Import
             data = entry.get_input_stream.read.force_encoding('UTF-8')
             @data = JSON.parse(data)
           when %r{attachments/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})}
+            # The pattern also matches the "<uuid><ext>_annotation" sidecars that
+            # ExportCollections writes. import_annotation attaches those to the
+            # attachment they belong to, so taking them here duplicates them as
+            # standalone rows.
+            next if entry_name.end_with?('_annotation')
+
             data = entry.get_input_stream.read.force_encoding('UTF-8')
             file_name = entry_name.sub('attachments/', '')
             attachment = Attachment.new(
@@ -69,7 +78,10 @@ module Import
             )
 
             begin
-              tmp = Tempfile.new(file_name)
+              # The Array form keeps the extension last: Tempfile.new('x.jpg') appends
+              # its uniquifier to the end ('x.jpg20260717-1-abc'), and attach_file hands
+              # that path to Shrine, whose mime-type detection falls back to the filename.
+              tmp = Tempfile.new([File.basename(file_name, '.*'), File.extname(file_name)])
               tmp.write(data)
               tmp.rewind
 
@@ -94,12 +106,13 @@ module Import
 
       @attachments = attachments.map(&:id)
       attachments = []
-      att.close!
     rescue StandardError => e
       # destroy created attachments, uploaded zip and tmp files if extraction fails
       attachments.map(&:destroy)
       cleanup
       raise e
+    ensure
+      att&.close!
     end
 
     def import
@@ -185,33 +198,33 @@ module Import
       updater.updated_annotated_string(annotation_data, attachment.id)
     end
 
+    # Manual zip import. The Repository does not rebuild the collection tree stored
+    # in the zip: every imported record lands in one locked "Imported Data"
+    # collection. (Upstream ELN creates a collection per entry from the file's own
+    # fields; that behaviour is deliberately not used here.)
     def import_collections
-      @data.fetch('Collection', {}).each do |uuid, fields|
-        # create the collection
-        collection = Collection.create!(fields.slice(
-          'label',
-          'sample_detail_level',
-          'reaction_detail_level',
-          'wellplate_detail_level',
-          'screen_detail_level',
-          'researchplan_detail_level',
-          'created_at',
-          'updated_at',
-        ).merge(
+      assign_all_to(
+        Collection.find_or_create_by(
           user_id: @current_user_id,
-          parent: fetch_ancestry('Collection', fields.fetch('ancestry')),
-        ))
-
-        # add collection to @instances map
-        update_instances!(uuid, collection)
-      end
-      labels = created_collection_labels
+          label: 'Imported Data',
+          is_locked: true,
+          position: 3,
+        ),
+      )
     end
 
+    # Gate transfer from an ELN. The JWT minted by /gate/register_eln names the
+    # sender's locked "ELN Gate" collection, and prepare_for_receiving has already
+    # checked it belongs to them, so land the data there -- "Imported Data" is for
+    # manual imports only.
     def gate_collection
-      # In gate mode, assign all imported records to a single "Imported Data" collection
-      collection = Collection.find_or_create_by(user_id: @current_user_id, label: 'Imported Data', is_locked: true, position: 3)
-      @data.fetch('Collection', {}).each do |uuid, _fields|
+      assign_all_to(Collection.find(@col_id))
+    end
+
+    # Point every collection uuid in the zip at one collection, so the imported
+    # elements are attached to it.
+    def assign_all_to(collection)
+      @data.fetch('Collection', {}).each_key do |uuid|
         update_instances!(uuid, collection)
       end
     end
@@ -270,8 +283,9 @@ module Import
         end
 
         # Priority: molfile > cano_smiles > dummy (if decoupled and both blank)
-        # When molfile has > <PolymersList>, use full molfile and Molecule.svg_reprocess so polymers use SvgRenderer.
-        if molfile.present? && Chemotion::MolfilePolymerSupport.has_polymers_list_tag?(molfile)
+        # When molfile has a non-empty > <PolymersList>, use full molfile and Molecule.svg_reprocess
+        # so polymers use SvgRenderer. An empty tag is not a polymer - see .has_polymer_content?.
+        if molfile.present? && Chemotion::MolfilePolymerSupport.has_polymer_content?(molfile)
           molecule = find_or_create_molecule_for_polymer_molfile(molfile.to_s)
         end
         # Always use molfile if available (highest priority)
@@ -307,7 +321,6 @@ module Import
           'is_top_secret',
           'dry_solvent',
           'external_label',
-          'short_label',
           'real_amount_value',
           'real_amount_unit',
           'imported_readout',
@@ -315,8 +328,6 @@ module Import
           'density',
           'xref',
           'stereo',
-          'created_at',
-          'updated_at',
           'decoupled',
           'molecular_mass',
           'sum_formula',
@@ -343,6 +354,7 @@ module Import
               [{ label: solvent[:value][:external_label], smiles: solvent[:value][:smiles], ratio: '100' }]
           end
         end
+        sample.reprocess_svg if sample.sample_svg_file.blank?
 
         # keep orig eln info
         if @gt == true
@@ -350,6 +362,7 @@ module Import
           eln_info = {
             id: fields['id'],
             short_label: fields['short_label'],
+            tracking_item_name: fields['tracking_item_name'],
             origin: @origin,
           }
           et.update!(
@@ -401,13 +414,12 @@ module Import
           'temperature',
           'status',
           'solvent',
-          'short_label',
           'role',
           'rxno',
           'origin',
           'duration',
-          'created_at',
-          'updated_at',
+          # 'created_at',
+          # 'updated_at',
           'vessel_size',
           'gaseous',
           'weight_percentage',
@@ -426,7 +438,13 @@ module Import
 
         # overwrite with the image from the import, this needs to be at the end
         # because otherwise Reaction:update_svg_file! would create an empty image again
-        reaction.reaction_svg_file = fetch_image('reactions', fields.fetch('reaction_svg_file'))
+        imported_svg = fetch_image('reactions', fields.fetch('reaction_svg_file'))
+        reaction.reaction_svg_file = imported_svg
+
+        # With no image in the zip the update_svg_file! before_save hook composes one
+        # from samples that import_reactions_samples has not attached yet, so it comes
+        # out empty. Recompose it once the samples are in place.
+        @reactions_without_svg << reaction if imported_svg.blank?
 
         # save the instance again
         reaction.save!
@@ -442,6 +460,10 @@ module Import
         ReactionsProductSample,
       ].each do |model|
         @data.fetch(model.name, {}).each do |uuid, fields|
+          reaction = @instances.fetch('Reaction').fetch(fields.fetch('reaction_id'))
+          sample = @instances.fetch('Sample', {})[fields.fetch('sample_id')]
+          next log_missing_reaction_sample(model, reaction, fields) if sample.nil?
+
           # create the reactions_sample
           reactions_sample = model.create!(fields.slice(
             'reference',
@@ -454,15 +476,21 @@ module Import
             'conversion_rate',
             'weight_percentage_reference',
             'weight_percentage',
-          ).merge(
-            reaction: @instances.fetch('Reaction').fetch(fields.fetch('reaction_id')),
-            sample: @instances.fetch('Sample').fetch(fields.fetch('sample_id')),
-          ))
+          ).merge(reaction: reaction, sample: sample))
 
           # add reactions_sample to the @instances map
           update_instances!(uuid, reactions_sample)
         end
       end
+    end
+
+    # An export can link a reaction to a sample it did not export (e.g. one removed
+    # from the collection); skip that link instead of failing the whole import.
+    def log_missing_reaction_sample(model, reaction, fields)
+      @logger.warn(
+        "#{model.name}: skipped link of reaction #{reaction.short_label} to sample " \
+        "#{fields.fetch('sample_id')}, which is not in the export",
+      )
     end
 
     def import_wellplates
@@ -645,8 +673,14 @@ module Import
               aasm_state: aasm_state,
               filename: fields.fetch('filename'),
               # checksum: fields.fetch('checksum'),
-              # created_at: fields.fetch('created_at'),
-              # updated_at: fields.fetch('updated_at')
+              # The export carries the source system's timestamps, as it does for
+              # every other record. Dropping them stamps each imported attachment
+              # with the import time, which collapses the order the images of an
+              # analysis were produced in - and the preview picks by that order.
+              # Payloads written before this may lack the fields, so fall back to
+              # what the row already has.
+              created_at: fields['created_at'] || attachment.created_at,
+              updated_at: fields['updated_at'] || attachment.updated_at,
             )
           end
         end
@@ -665,6 +699,7 @@ module Import
       Labimotion::Import.import_elements(@data, @instances, @attachments, @gt, @current_user_id, method(:fetch_many), &method(:update_instances!))
       # rubocop:enable Performance/MethodObjectAsBlock
     rescue StandardError => e
+      @logger.error("import_elements failed: #{e.class}: #{e.message}")
       Rails.logger.error(e.backtrace)
     end
 
@@ -737,9 +772,11 @@ module Import
       return unless @instances.key?('Reaction')
 
       source_value = @data['source'] || ''
-      return unless source_value == 'smart-add'
+      # smart-add never ships images, so every reaction needs composing; otherwise only
+      # the ones import_reactions could not find an image for.
+      reactions = source_value == 'smart-add' ? @instances['Reaction'].values : @reactions_without_svg
 
-      @instances['Reaction'].each_value do |reaction|
+      reactions.each do |reaction|
         reaction.update_svg_file!
         reaction.save!
       rescue StandardError => e
@@ -772,13 +809,16 @@ module Import
     # @param [String] image_file_name: the svg image file name
     # @return [String, nil] the svg image content or nil if the image file does not exist or is not an svg
     def fetch_image(element_type, image_file_name)
+      return nil if image_file_name.blank?
+
       tmp_file = Pathname.new(@tmp_dir).join("images/#{element_type}/#{image_file_name}")
-      return nil unless File.exist?(tmp_file)
+      return nil unless File.file?(tmp_file)
 
       svg = File.read(tmp_file)
       svg&.start_with?('<svg') ? svg : nil
     rescue StandardError => e
       Rails.logger.error e
+      nil # Logger#error returns true, which would be cast to the string "t"
     end
 
     def update_instances!(uuid, instance)
@@ -843,9 +883,7 @@ module Import
       cleaned = Chemotion::MolfilePolymerSupport.clean_molfile_for_inchikey(raw_molfile)
       return nil if cleaned.blank?
 
-      molfile_for_babel = cleaned.dup
-      molfile_for_babel = "\n#{molfile_for_babel}" unless molfile_for_babel.start_with?("\n")
-      molfile_for_babel = "#{molfile_for_babel}\n" unless molfile_for_babel.end_with?("\n")
+      molfile_for_babel = Chemotion::MolfilePolymerSupport.normalize_for_open_babel(cleaned)
       babel_info = Chemotion::OpenBabelService.molecule_info_from_molfile(molfile_for_babel)
       inchikey = babel_info[:inchikey]
 
@@ -900,8 +938,10 @@ module Import
     # @return [Hash] the sorted records
     # @note: expect a hash with structure { uuid => { created_at: timestamp, ... }, ... }
     #   with created_at being an ISO8601 string
+    # @data is parsed with JSON.parse, so its keys are strings: the symbol lookup
+    # read nil for every record and left the order to an unstable sort.
     def sort_data(records)
-      records.sort_by { |_, v| v[:created_at] }.to_h
+      records.sort_by { |_, v| v['created_at'].to_s }.to_h
     rescue StandardError => e
       Rails.logger.error(e.backtrace)
       records
@@ -909,3 +949,7 @@ module Import
   end
 end
 # rubocop:enable Metrics/AbcSize,Metrics/MethodLength,Metrics/BlockLength,Metrics/PerceivedComplexity,Metrics/CyclomaticComplexity, Layout/LineLength
+
+# Chemotion Repository additions (gate transfer checks, export.json validation,
+# import log summaries) live in lib/import/repo_import_collections.rb.
+Import::ImportCollections.prepend(Import::RepoImportCollections)

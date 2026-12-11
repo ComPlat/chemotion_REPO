@@ -1,8 +1,19 @@
 # frozen_string_literal: true
 
-# Delayed::Worker.destroy_failed_jobs = false
+# A failed job keeps its row, with last_error and failed_at, instead of vanishing. Failed rows are
+# excluded from `ready_to_run`, so they are never picked up again - they are there to be read.
+Delayed::Worker.destroy_failed_jobs = false
+
+# Fail on the first error rather than retrying 25 times with exponential backoff. Most jobs here are
+# not idempotent (a publication or an import is partly written by the time it raises), so a retry
+# re-runs work that already happened. Every job that expressed an opinion already declared 1.
+Delayed::Worker.max_attempts = 1
+
+# Neither setting applies to the recurring jobs below: delayed_cron_job's plugin wraps the :error
+# lifecycle and, for jobs with a cron, never calls the block that leads to handle_failed_job. Cron
+# jobs log the failure and reschedule from the after(:perform) hook regardless of these values.
+
 # Delayed::Worker.sleep_delay = 60
-# Delayed::Worker.max_attempts = 3
 # Delayed::Worker.max_run_time = 5.minutes
 # Delayed::Worker.read_ahead = 10
 # Delayed::Worker.default_queue_name = 'default'
@@ -24,7 +35,7 @@ Delayed::Worker.logger = Logger.new($stdout) if Rails.env.test?
 # ```
 # otherwise InitCronJobsJob will be called multiple times
 
-ActiveSupport.on_load(:active_record) do
+ActiveSupport.on_load(:active_record) do # rubocop:disable Metrics/BlockLength
   next unless ActiveRecord::Base.connection.table_exists?('delayed_jobs') && Delayed::Job.column_names.include?('cron')
 
   # List of recuringreccuring jobs with default attributes JobClass, enabled, cron_variable
@@ -42,6 +53,8 @@ ActiveSupport.on_load(:active_record) do
     { job_class: RefreshElementTagJob,       enabled: :default, cron_variable: 'CRON_CONFIG_REFRESH_ELEMENT_TAG' },
     { job_class: DiskUsageJob,               enabled: :default, cron_variable: 'CRON_CONFIG_DISK_USAGE' },
     { job_class: RefreshRepoSearchMvCronJob, enabled: :default, cron_variable: 'CRON_CONFIG_REPO_SEARCH_MV' },
+    { job_class: RefreshCompoundOpenDataJob, enabled: :default, cron_variable: 'CRON_CONFIG_COMPOUND_OPEN_DATA' },
+    { job_class: EmbargoReleaseJob,          enabled: :default, cron_variable: 'CRON_CONFIG_EMBARGO_RELEASE' },
     { job_class: ChemrepoIdJob,              enabled: false,    cron_variable: 'CRON_CONFIG_CHEMREPO_ID' },
   ]
 

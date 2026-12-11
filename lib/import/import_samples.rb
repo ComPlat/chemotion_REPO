@@ -277,17 +277,16 @@ module Import
       @polymer_svg_file_after_reprocess = nil
       raw_molfile = row_value_case_insensitive(row, 'molfile').to_s.strip
       raw_molfile = unescape_textnode_octal_in_molfile(raw_molfile)
-      # When molfile has > <PolymersList>, use full molfile and Molecule.svg_reprocess so polymers use SvgRenderer.
-      if raw_molfile.include?(Chemotion::MolfilePolymerSupport::POLYMERS_LIST_TAG)
+      # When molfile has a non-empty > <PolymersList>, use full molfile and Molecule.svg_reprocess
+      # so polymers use SvgRenderer. An empty tag is not a polymer - see .has_polymer_content?.
+      if Chemotion::MolfilePolymerSupport.has_polymer_content?(raw_molfile)
         # Remove PolymersList, TextNode and clean; then get inchikey from cleaned molfile. If it still fails, create with synthetic inchikey.
         cleaned = Chemotion::MolfilePolymerSupport.clean_molfile_for_inchikey(raw_molfile)
         if cleaned.blank?
           return [nil, raw_molfile]
         end
 
-        molfile_for_babel = cleaned.dup
-        molfile_for_babel = "\n#{molfile_for_babel}" unless molfile_for_babel.start_with?("\n")
-        molfile_for_babel = "#{molfile_for_babel}\n" unless molfile_for_babel.end_with?("\n")
+        molfile_for_babel = Chemotion::MolfilePolymerSupport.normalize_for_open_babel(cleaned)
         babel_info = Chemotion::OpenBabelService.molecule_info_from_molfile(molfile_for_babel)
         inchikey = babel_info[:inchikey]
 
@@ -310,9 +309,7 @@ module Import
       end
 
       sanitized = sanitize_molfile_for_import(raw_molfile)
-      molfile_for_babel = sanitized.dup
-      molfile_for_babel = "\n#{molfile_for_babel}" unless molfile_for_babel.start_with?("\n")
-      molfile_for_babel = "#{molfile_for_babel}\n" unless molfile_for_babel.end_with?("\n")
+      molfile_for_babel = Chemotion::MolfilePolymerSupport.normalize_for_open_babel(sanitized)
       babel_info = Chemotion::OpenBabelService.molecule_info_from_molfile(molfile_for_babel)
       inchikey = babel_info[:inchikey]
       molecule = Molecule.find_or_create_by_molfile(molfile_for_babel, babel_info) if inchikey.presence
@@ -348,8 +345,9 @@ module Import
       ori_molf = Chemotion::OpenBabelService.smiles_to_molfile(smiles)
       return nil if ori_molf.blank?
 
-      ori_molf = "\n#{ori_molf}" unless ori_molf.start_with?("\n")
-      ori_molf = "#{ori_molf}\n" unless ori_molf.end_with?("\n")
+      # Open Babel's SMILES output already opens with an empty title line; normalize rather than
+      # prepend so a titled molfile could not have its counts line pushed off row 4.
+      ori_molf = Chemotion::MolfilePolymerSupport.normalize_for_open_babel(ori_molf)
       babel_info = Chemotion::OpenBabelService.molecule_info_from_molfile(ori_molf)
       molfile_coord = Chemotion::OpenBabelService.add_molfile_coordinate(ori_molf)
       inchikey = babel_info[:inchikey] if inchikey.blank? && babel_info.present?

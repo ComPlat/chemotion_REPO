@@ -43,9 +43,11 @@ export default class ArrayUtils {
     return arr.concat().sort((a, b) => {
       const aIndex = parseInt(a.extended_metadata.index, 10);
       const bIndex = parseInt(b.extended_metadata.index, 10);
-      if (isNaN(aIndex)) return false;
-      if (isNaN(bIndex)) return true;
-      return aIndex - bIndex;
+      // by index, then by id; unindexed entries come after the indexed ones
+      const byId = (parseInt(a.id, 10) || 0) - (parseInt(b.id, 10) || 0);
+      if (isNaN(aIndex)) return isNaN(bIndex) ? byId : 1;
+      if (isNaN(bIndex)) return -1;
+      return aIndex - bIndex || byId;
     });
   }
 

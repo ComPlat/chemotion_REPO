@@ -41,6 +41,7 @@ export default class SampleDetailsRepoComment extends Component {
       (
         <RepoSampleDetails
           element={element}
+          embedded
           canComment
           review_info={review_info}
           onReviewUpdate={this.handleReviewUpdate}

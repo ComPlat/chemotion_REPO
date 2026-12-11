@@ -5,6 +5,14 @@ class ChemotionEmbargoPubchemJob < ActiveJob::Base
     1
   end
 
+  # Keep the failed delayed_jobs row (with last_error and failed_at) instead of
+  # letting Delayed Job destroy it. A half-published embargo collection has to
+  # be inspected and re-run by hand, so the error must outlive the worker.
+  # Honoured through config/initializers/delayed_job_active_job_max_attempts.rb.
+  def destroy_failed_jobs?
+    false
+  end
+
   def perform(embargo_col_id)
     @embargo_collection = Collection.find(embargo_col_id)
     @sync_emb_col = @embargo_collection.sync_collections_users&.first
@@ -71,6 +79,8 @@ class ChemotionEmbargoPubchemJob < ActiveJob::Base
       raise e
     end
 
+    store_json_ld
+
     begin
       remove_publish_pending
       send_email
@@ -84,6 +94,13 @@ class ChemotionEmbargoPubchemJob < ActiveJob::Base
       raise e
     end
 
+  end
+
+  # Once the whole bundle is published, so each record sees its relatives
+  # published too. @pub_list holds the rows as they were before publishing.
+  def store_json_ld
+    ids = @pub_list.flat_map { |root| [root.id] + root.descendant_ids }
+    Publication.where(id: ids).find_each(&:store_json_ld!)
   end
 
   def remove_publish_pending

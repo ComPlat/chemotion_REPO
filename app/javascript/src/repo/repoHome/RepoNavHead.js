@@ -34,6 +34,9 @@ function NavHead() {
         <MenuItem eventKey="26" href="/home/privacy">
           Privacy
         </MenuItem>
+        <MenuItem eventKey="27" href="/home/accessibility">
+          Accessibility
+        </MenuItem>
       </NavDropdown>
     </Navbar.Brand>
   );

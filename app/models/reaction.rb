@@ -291,8 +291,6 @@ class Reaction < ApplicationRecord
   end
 
   def auto_set_short_label
-    return if short_label.present?
-
     prefix = creator.reaction_name_prefix
     counter = creator.counters['reactions'].succ
     self.short_label = "#{creator.initials}-#{prefix}#{counter}"

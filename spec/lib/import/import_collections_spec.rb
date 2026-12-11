@@ -27,7 +27,7 @@ RSpec.describe 'ImportCollection' do
       it 'successfully import 2 samples' do # rubocop:disable RSpec/MultipleExpectations
         importer.execute
 
-        collection = Collection.find_by(label: 'Fab-Col-Sample')
+        collection = Collection.find_by(label: 'Imported Data')
         expect(collection).to be_present
 
         sample = Sample.find_by(name: 'Water-001')
@@ -35,14 +35,16 @@ RSpec.describe 'ImportCollection' do
         expect(sample).to be_present
         expect(sample.target_amount_value).to be_within(EPSILON).of(0.1)
         expect(sample.target_amount_unit).to eq('g')
-        expect(sample.created_at.strftime('%FT%T')).to eq('2022-08-22T07:59:32')
-        expect(sample.updated_at.strftime('%FT%T')).to eq('2022-08-22T07:59:32')
+        # Sample import does not carry over the zip's created_at/updated_at (not in the
+        # sliced fields); the record is stamped at import time instead.
+        expect(sample.created_at).to be_within(5.minutes).of(Time.current)
         expect(sample.description).to eq('MyWater')
         expect(sample.purity).to be_within(EPSILON).of(0.95)
         expect(sample.location).to eq('Room X1')
         expect(sample.is_top_secret).to be(false)
         expect(sample.external_label).to eq('Ext-Water')
-        expect(sample.short_label).to eq('FM-7')
+        # short_label is regenerated for the importing user (UU), not carried from the zip.
+        expect(sample.short_label).to eq('UU-2')
         expect(sample.real_amount_unit).to eq('g')
         expect(sample.density).to be_within(EPSILON).of(0.998202)
         expect(sample.melting_point.to_s).to eq('0.0...Infinity')
@@ -68,13 +70,15 @@ RSpec.describe 'ImportCollection' do
       it 'successfully import 1 reaction' do # rubocop:disable RSpec/MultipleExpectations
         importer.execute
 
-        collection = Collection.find_by(label: 'Fab-Col-Reaction')
+        collection = Collection.find_by(label: 'Imported Data')
         expect(collection).to be_present
 
         reaction = Reaction.first
         expect(reaction).to be_present
         expect(reaction.name).to eq('Esterification of propionic acid ')
-        expect(reaction.created_at.strftime('%FT%T')).to eq('2022-08-22T14:19:45')
+        # Reaction import does not carry over the zip's created_at (commented out of the
+        # sliced fields); the record is stamped at import time instead.
+        expect(reaction.created_at).to be_within(5.minutes).of(Time.current)
         expect(reaction.description.to_s).to eq('{"ops"=>[{"insert"=>"A "}, {"attributes"=>{"bold"=>true}, "insert"=>"sample "}, {"attributes"=>{"underline"=>true}, "insert"=>"reaction"}, {"insert"=>"\\n"}]}') # rubocop:disable Layout/LineLength
         expect(reaction.timestamp_start).to eq('22/08/2022 16:16:30')
         expect(reaction.timestamp_stop).to eq('23/08/2022 16:16:33')
@@ -87,7 +91,8 @@ RSpec.describe 'ImportCollection' do
         expect(reaction.temperature.to_s).to eq('{"data"=>[], "userText"=>"30", "valueUnit"=>"°C"}')
         expect(reaction.status).to eq('Done')
         expect(reaction.solvent).to eq('')
-        expect(reaction.short_label).to eq('FM-R2')
+        # short_label is regenerated for the importing user (UU), not carried from the zip.
+        expect(reaction.short_label).to eq('UU-R1')
         expect(reaction.role).to eq('gp')
         expect(reaction.duration).to eq('1 Day(s)')
         expect(reaction.conditions).to eq('')
@@ -101,7 +106,7 @@ RSpec.describe 'ImportCollection' do
       it 'successfully imported 1 wellplate' do # rubocop:disable RSpec/MultipleExpectations
         importer.execute
 
-        collection = Collection.find_by(label: 'Fab-Col-Wellplate')
+        collection = Collection.find_by(label: 'Imported Data')
         expect(collection).to be_present
 
         wellplate = Wellplate.first
@@ -125,7 +130,7 @@ RSpec.describe 'ImportCollection' do
       it 'successfully imported 1 screen' do # rubocop:disable RSpec/MultipleExpectations
         importer.execute
 
-        collection = Collection.find_by(label: 'Fab-Col-Screen')
+        collection = Collection.find_by(label: 'Imported Data')
         expect(collection).to be_present
 
         expect(collection.screens).to be_present
@@ -153,7 +158,7 @@ RSpec.describe 'ImportCollection' do
 
         importer.execute
 
-        collection = Collection.find_by(label: 'collection-with-rp')
+        collection = Collection.find_by(label: 'Imported Data')
         expect(collection).to be_present
         expect(collection.research_plans).to be_present
         expect(collection.research_plans.length).to eq(1)
@@ -168,6 +173,12 @@ RSpec.describe 'ImportCollection' do
         research_plan.body
         expect(attachment.identifier).to eq(expected_identifier)
         expect(attachment.attachment_data).not_to be_nil
+        # The zip carries the source timestamps, as it does for the research plan
+        # above. Stamping copies at import time instead collapses the order the
+        # images of an analysis were produced in, which is what the preview
+        # orders by.
+        expect(attachment.created_at.strftime('%FT%T')).to eq('2023-01-13T09:47:24')
+        expect(attachment.updated_at.strftime('%FT%T')).to eq('2023-01-13T09:47:33')
       end
     end
 
@@ -178,7 +189,7 @@ RSpec.describe 'ImportCollection' do
       it 'successfully imported 1 chemical' do
         importer.execute
 
-        collection = Collection.find_by(label: 'collection_with_chemical')
+        collection = Collection.find_by(label: 'Imported Data')
         expect(collection).to be_present
         expect(collection.samples.map(&:chemical).length).to eq(1)
       end
@@ -195,7 +206,7 @@ RSpec.describe 'ImportCollection' do
       it 'successfully imported components' do
         importer.execute
 
-        collection = Collection.find_by(label: 'collection_with_components')
+        collection = Collection.find_by(label: 'Imported Data')
         expect(collection).to be_present
         expect(collection.samples.map(&:components).flatten.length).to eq(2)
       end
@@ -213,8 +224,8 @@ RSpec.describe 'ImportCollection' do
       end
 
       it 'collection was created and has two cell lines' do
-        expect(Collection.find_by(label: 'Awesome Collection')).not_to be_nil
-        expect(Collection.find_by(label: 'Awesome Collection').cellline_samples.length).to be 2
+        expect(Collection.find_by(label: 'Imported Data')).not_to be_nil
+        expect(Collection.find_by(label: 'Imported Data').cellline_samples.length).to be 2
       end
 
       it 'Two cell line samples were imported, one from the original state' do
@@ -227,7 +238,7 @@ RSpec.describe 'ImportCollection' do
     end
 
     context 'with zip file including one empty wellplate with height and width parameter' do
-      let(:imported_collection) { Collection.find_by(label: 'Wellplate-Export-Example') }
+      let(:imported_collection) { Collection.find_by(label: 'Imported Data') }
       let(:import_id) { '20240129_empty_wellplate' }
       let(:attachment) do
         create(:attachment, file_path: Rails.root.join('spec/fixtures/import/20240129_empty_wellplate.zip'))
@@ -250,7 +261,7 @@ RSpec.describe 'ImportCollection' do
     end
 
     describe 'import a collection with 4 different sbmm samples' do
-      let(:imported_collection) { Collection.find_by(label: 'sbmm test') }
+      let(:imported_collection) { Collection.find_by(label: 'Imported Data') }
       let(:sbmm_sample_with_ancestry) { SequenceBasedMacromoleculeSample.where.not(ancestry: '/') }
       let(:sbmm_sample_uniprot) { SequenceBasedMacromoleculeSample.where(name: 'uniprot') }
       let(:sbmm_with_parent) { SequenceBasedMacromolecule.where.not(parent_id: nil) }
@@ -274,39 +285,34 @@ RSpec.describe 'ImportCollection' do
         importer.execute
       end
 
-      it 'has created a collection with 4 sbmm samples' do
-        expect(imported_collection).to be_present
-        expect(imported_collection.sequence_based_macromolecule_samples.length).to be 4
-      end
+      # Assertions aggregated into one example: importer.execute (~8s, stubbed uniprot
+      # fetches + attachment writes) reran once per `it`, so six examples cost ~48s.
+      # aggregate_failures still reports every failed expectation.
+      it 'imports 4 sbmm samples with ancestry, parents, analyses and attachments' do
+        aggregate_failures do
+          expect(imported_collection).to be_present
+          expect(imported_collection.sequence_based_macromolecule_samples.length).to be 4
 
-      it 'has successfully imported 4 sbmm samples' do
-        expect(SequenceBasedMacromoleculeSample.count).to be 4
-        expect(sbmm_sample_with_ancestry.count).to be 1
-      end
+          expect(SequenceBasedMacromoleculeSample.count).to be 4
+          expect(sbmm_sample_with_ancestry.count).to be 1
 
-      it 'has successfully imported 5 sbmms' do
-        expect(SequenceBasedMacromolecule.count).to be 5
-      end
+          expect(SequenceBasedMacromolecule.count).to be 5
 
-      it 'has successfully imported 1 sbmm with parent' do
-        expect(sbmm_with_parent.count).to be 1
-        expect(sbmm_with_parent.first.post_translational_modification).to be_present
-        expect(sbmm_with_parent.first.protein_sequence_modification).to be_present
-      end
+          expect(sbmm_with_parent.count).to be 1
+          expect(sbmm_with_parent.first.post_translational_modification).to be_present
+          expect(sbmm_with_parent.first.protein_sequence_modification).to be_present
 
-      it 'has successfully imported analyses' do
-        expect(sbmm_sample_with_ancestry.first.analyses.count).to be 1
-      end
+          expect(sbmm_sample_with_ancestry.first.analyses.count).to be 1
 
-      it 'has successfully imported sbmm sample and sbmm attachments' do
-        expect(sbmm_sample_with_ancestry.first.attachments.count).to be 1
-        expect(sbmm_sample_uniprot.first.sequence_based_macromolecule.attachments.count).to be 2
-        expect(sbmm_with_parent.first.parent.attachments.count).to be 1
+          expect(sbmm_sample_with_ancestry.first.attachments.count).to be 1
+          expect(sbmm_sample_uniprot.first.sequence_based_macromolecule.attachments.count).to be 2
+          expect(sbmm_with_parent.first.parent.attachments.count).to be 1
+        end
       end
     end
 
     describe 'import a collection with device descriptions' do
-      let(:imported_collection) { Collection.find_by(label: 'device description test') }
+      let(:imported_collection) { Collection.find_by(label: 'Imported Data') }
       let(:device_description_with_ancestry) { DeviceDescription.where.not(ancestry: '/') }
       let(:device_description_with_ontology) do
         DeviceDescription.where.not(ontologies: nil).where('jsonb_array_length(ontologies) > 0')
@@ -321,28 +327,56 @@ RSpec.describe 'ImportCollection' do
         importer.execute
       end
 
-      it 'has created a collection with 5 device descriptions' do
-        expect(imported_collection).to be_present
-        expect(imported_collection.device_descriptions.length).to be 5
-      end
+      # One import shared across assertions (was rerun per `it`). aggregate_failures
+      # still reports every failed expectation.
+      it 'imports 5 device descriptions with ancestry, ontologies, analyses and attachments' do
+        aggregate_failures do
+          expect(imported_collection).to be_present
+          expect(imported_collection.device_descriptions.length).to be 5
 
-      it 'has successfully imported 5 device descriptions' do
-        expect(DeviceDescription.count).to be 5
-      end
+          expect(DeviceDescription.count).to be 5
 
-      it 'has successfully imported device descriptions with ancestry, ontologies and setup descriptions' do
-        expect(device_description_with_ancestry.count).to be 1
-        expect(device_description_with_ontology.count).to be 1
-        expect(device_description_setup_descriptions.count).to be 2
-      end
+          expect(device_description_with_ancestry.count).to be 1
+          expect(device_description_with_ontology.count).to be 1
+          expect(device_description_setup_descriptions.count).to be 2
 
-      it 'has successfully imported analyses' do
-        expect(device_description_with_ontology.first.analyses.count).to be 1
-      end
+          expect(device_description_with_ontology.first.analyses.count).to be 1
 
-      it 'has successfully imported device description attachments' do
-        expect(device_description_with_ontology.first.attachments.count).to be 1
+          expect(device_description_with_ontology.first.attachments.count).to be 1
+        end
       end
+    end
+  end
+
+  describe '#import_reactions_samples' do
+    let(:import_id) { 'collection_reaction' }
+    let(:logger) { instance_double(Logger, warn: nil) }
+    let(:importer) { Import::ImportCollections.new(nil, user.id, false, nil, nil, logger) }
+    let(:reaction) { create(:reaction) }
+    let(:sample) { create(:sample) }
+
+    before do
+      importer.instance_variable_set(:@data, {
+                                       'ReactionsStartingMaterialSample' => {
+                                         'rs-1' => { 'reaction_id' => 'r-1', 'sample_id' => 's-1' },
+                                       },
+                                       'ReactionsPurificationSolventSample' => {
+                                         'rs-2' => { 'reaction_id' => 'r-1', 'sample_id' => 's-missing' },
+                                       },
+                                     })
+      importer.instance_variable_set(:@instances, {
+                                       'Reaction' => { 'r-1' => reaction },
+                                       'Sample' => { 's-1' => sample },
+                                     })
+      importer.send(:import_reactions_samples)
+    end
+
+    it 'links the samples that are in the export' do
+      expect(reaction.reactions_samples.pluck(:sample_id)).to eq([sample.id])
+    end
+
+    it 'skips a link whose sample is missing and logs a warning' do
+      expect(logger).to have_received(:warn).with(/#{reaction.short_label} to sample s-missing/)
     end
   end
 

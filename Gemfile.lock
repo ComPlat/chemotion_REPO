@@ -400,7 +400,7 @@ GEM
       rexml (>= 3.3.9)
     kramdown-parser-gfm (1.1.0)
       kramdown (~> 2.0)
-    labimotion (2.1.1)
+    labimotion (2.2.1)
       caxlsx (~> 4.0)
       rails (>= 6.1, < 8.0)
     language_server-protocol (3.17.0.5)
@@ -594,6 +594,8 @@ GEM
     rack (2.2.23)
     rack-accept (0.4.5)
       rack (>= 0.4)
+    rack-attack (6.8.0)
+      rack (>= 1.0, < 4)
     rack-contrib (2.5.0)
       rack (< 4)
     rack-cors (2.0.2)
@@ -906,6 +908,8 @@ GEM
     sys-filesystem (1.5.3)
       ffi (~> 1.1)
     temple (0.10.3)
+    test-prof (1.6.2)
+      logger
     thor (1.4.0)
     tilt (2.6.0)
     timeout (0.6.1)
@@ -1041,7 +1045,7 @@ DEPENDENCIES
   jwt
   kaminari
   kaminari-grape
-  labimotion (= 2.1.1)
+  labimotion (= 2.2.1)
   launchy
   linkeddata
   listen
@@ -1074,6 +1078,7 @@ DEPENDENCIES
   puma (< 6.0.0)
   pundit
   rack
+  rack-attack
   rack-cors
   rails (~> 6.1.7.7)
   rinchi-gem!
@@ -1110,6 +1115,7 @@ DEPENDENCIES
   stackprof
   stringio (< 3.1)
   sys-filesystem
+  test-prof
   thor
   thumbnailer!
   turbo-sprockets-rails4
@@ -1121,4 +1127,4 @@ DEPENDENCIES
   yaml_db
 
 BUNDLED WITH
-   2.3.27
+   2.4.22

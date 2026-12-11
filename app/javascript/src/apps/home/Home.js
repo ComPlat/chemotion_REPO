@@ -34,7 +34,6 @@ import RepoLoadingModal from 'src/repo/repoHome/RepoLoadingModal';
 
 import PublicActions from 'src/repo/actions/PublicActions';
 import RepoGenericHub from 'src/repo/repoHome/RepoGenericHub';
-import RepoOptOut from 'src/repo/repoHome/RepoOptOut';
 
 import Footer from 'src/repo/chemrepo/Footer';
 import SysInfo from 'src/repo/chemrepo/SysInfo';
@@ -56,12 +55,6 @@ class Home extends Component {
     RStore.listen(this.onChange);
     PublicActions.initialize();
     PublicActions.fetchOlsChmo();
-
-    // Check if SysInfo was previously closed
-    const closed = sessionStorage.getItem('infoBarClosed');
-    if (closed === 'true') {
-      this.setState({ sysInfoClosed: true });
-    }
   }
 
   componentWillUnmount() {
@@ -84,19 +77,19 @@ class Home extends Component {
     }
   }
 
+  // SysInfo owns the decision of whether the banner is shown; this only mirrors
+  // it into the layout, which offsets the content by the banner's height.
   handleSysInfoClose() {
     this.setState({ sysInfoClosed: true });
   }
 
   renderGuestPage() {
-    const { guestPage, listType } = this.state;
+    const { guestPage } = this.state;
     const { sttEnabled } = PublicStore.getState();
 
     switch (guestPage) {
       case 'genericHub':
         return <RepoGenericHub />;
-      case 'moleculeArchive':
-        return <RepoPubl listType="moleculeArchive" />;
       case 'newseditor':
         return <RepoNewsEditor />;
       case 'newsreader':
@@ -114,7 +107,7 @@ class Home extends Component {
       case 'contact':
         return <RepoContact />;
       case 'publications':
-        return <RepoPubl listType={listType || ''} />;
+        return <RepoPubl />;
       case 'review':
         return <RepoReview sttEnabled={sttEnabled || false} />;
       case 'collection':
@@ -136,8 +129,8 @@ class Home extends Component {
         return <RepoInfo page="imprint" />;
       case 'privacy':
         return <RepoInfo page="privacy" />;
-      case 'opt-out':
-        return <RepoOptOut />;
+      case 'accessibility':
+        return <RepoInfo page="accessibility" />;
       default:
         return <RepoHome />;
     }
@@ -148,7 +141,7 @@ class Home extends Component {
     const contentClassName = `home-content-with-fixed-header${sysInfoClosed ? ' sysinfo-closed' : ''}`;
 
     return (
-      <div>
+      <div className="repo-home-app">
         {/* <BaseNavigation />
         <WelcomeMessage /> */}
         <div className="fixed-header">
